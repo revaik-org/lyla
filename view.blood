@@ -986,7 +986,13 @@ priv fn standing(mut v: ui.View<Msg>, good: bool, text: str) {
 priv fn update_note(s: State) -> str {
     if !s.update_says.is_empty() { s.update_says.clone() }
     else if s.source.is_empty() { "You have $VERSION. This copy is not in the folder it was built from, so run ./lyla update there." }
-    else if newer(s.newest, VERSION) { "Lyla ${s.newest} is out. You have $VERSION." }
+    else if s.settings.channel == "nightly" {
+        let have = if s.commit.is_empty() { VERSION } else { "$VERSION (${s.commit})" }
+        if fresh(s) { "A newer nightly is ready (${s.newest}). You have $have." }
+        else if s.newest.is_empty() { "You have $have. Lyla looks at the newest code every six hours." }
+        else { "You have $have, the newest nightly. Lyla looks again every six hours." }
+    }
+    else if fresh(s) { "Lyla ${s.newest} is out. You have $VERSION." }
     else if s.newest.is_empty() { "You have $VERSION. Lyla asks GitHub for a new release every six hours." }
     else { "You have $VERSION, the newest release. Lyla asks GitHub again every six hours." }
 }
@@ -1004,8 +1010,16 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
         setting(mut v, "update", false, "Updates", update_note(s)) { mut v =>
             if s.updated { button(mut v, "restart", "Restart", true, .Restart) }
             else if !s.source.is_empty() {
-                let fresh = newer(s.newest, VERSION)
-                button(mut v, "update", if s.updating { "Updating" } else if fresh { "Update to ${s.newest}" } else { "Update now" }, fresh && !s.updating, .Update)
+                let ready = fresh(s)
+                button(mut v, "update", if s.updating { "Updating" } else if ready && s.settings.channel == "nightly" { "Update to ${s.newest}" } else if ready { "Update to ${s.newest}" } else { "Update now" }, ready && !s.updating, .Update)
+            }
+        }
+        if !s.source.is_empty() {
+            setting(mut v, "channel", false, "Update channel", if s.settings.channel == "nightly" { "Nightly: the newest code, every day. It gets new things first, and sometimes breaks." } else { "Stable: tested releases. Nightly gets the newest code every day, and sometimes breaks." }) { mut v =>
+                v.row("pick", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    choice(mut v, 0, "Stable", s.settings.channel != "nightly", .Channel("stable"))
+                    choice(mut v, 1, "Nightly", s.settings.channel == "nightly", .Channel("nightly"))
+                }
             }
         }
         setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this computer, in files you can read.") { mut v => button(mut v, "show", if s.system == "mac" { "Show in Finder" } else { "Show the folder" }, false, .Reveal) }
@@ -1062,31 +1076,114 @@ priv fn phone_line(s: State) -> str {
 }
 
 /// Which program and model think for the chat, and for the agents that look at what Lyla keeps.
+/// Each is a row that opens its choices under it, as a select does in T3 Code's settings.
 priv fn models(s: State, mut v: ui.View<Msg>) {
-    pick_brain(mut v, s, "chat", "Chat and Talk", s.settings.chat, true)
-    pick_brain(mut v, s, "agents", "Agents that look at what Lyla keeps", s.settings.agents, false)
+    brain_group(mut v, s, "chat", "Chat and Talk", s.settings.chat, true)
+    brain_group(mut v, s, "agents", "Agents", s.settings.agents, false)
     let muted = v.style(words(13.0, MUTED))
-    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source, with the Claude account picked for the agents, or else the chat's. Each Claude account is a folder like ~/.claude-work that Claude Code signs in to, as in T3 Code. Each program needs its own command line tool, installed and signed in on this computer. ./lyla doctor lists them.", .Fill, .Hug, muted)
+    v.text_box("web", "Agents on the web or in your Google account always use Claude, with the agents' Claude account. Claude is the only program that can be kept to that one source. Each program needs its command line tool installed and signed in. ./lyla doctor lists them.", .Fill, .Hug, muted)
 }
 
-priv fn pick_brain(mut v: ui.View<Msg>, s: State, key: str, heading: str, b: Brain, chat: bool) {
-    let all = providers()
-    let p = provider_of(b.provider)
-    let note = if p.quiet { "${p.name} thinks with every tool turned off." } else { "${p.name} is asked for the answer's shape in words, and may look things up on the web while it thinks." }
-    part(mut v, key, heading, note) { mut v =>
-        v.row("program", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-            // With more than one Claude account, each is its own choice, like T3 Code's Claude instances.
-            let homes = if s.claude_homes.len() > 1 { s.claude_homes.clone() } else { [] }
-            let now = if b.home.is_empty() { s.claude_home.clone() } else { b.home.clone() }
-            for i in 0..homes.len() { choice(mut v, 100 + i, homes[i].name, p.id == "claude" && homes[i].path == now, if chat { .ChatClaude(homes[i].path.clone()) } else { .AgentsClaude(homes[i].path.clone()) }) }
-            for i in 0..all.len() {
-                if homes.is_empty() || all[i].id != "claude" { choice(mut v, i, all[i].name, p.id == all[i].id, if chat { .ChatWith(all[i].id.clone()) } else { .AgentsWith(all[i].id.clone()) }) }
+/// One program Lyla can think with: a Claude account or another provider.
+priv struct Thinker { name: str, about: str, on: bool, msg: Msg }
+
+/// The programs to pick from. With more than one Claude account, each is its own choice, like T3 Code's Claude instances.
+priv fn programs(s: State, b: Brain, chat: bool) -> Vec<Thinker> {
+    let out: Vec<Thinker> = []
+    let now = if b.home.is_empty() { s.claude_home.clone() } else { b.home.clone() }
+    for p in providers() {
+        if p.id == "claude" && s.claude_homes.len() > 1 {
+            for h in s.claude_homes {
+                out.push(Thinker { name: h.name.clone(), about: "Claude Code, signed in with ${tilde(h.path)}", on: b.provider == "claude" && h.path == now, msg: if chat { .ChatClaude(h.path.clone()) } else { .AgentsClaude(h.path.clone()) } })
             }
+        } else {
+            out.push(Thinker { name: p.name.clone(), about: about_program(p.id), on: b.provider == p.id, msg: if chat { .ChatWith(p.id.clone()) } else { .AgentsWith(p.id.clone()) } })
         }
-        v.row("model", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-            choice(mut v, 0, "Its default", b.model.is_empty(), if chat { .ChatModel("") } else { .AgentsModel("") })
-            for i in 0..p.models.len() { choice(mut v, i + 1, p.models[i], b.model == p.models[i], if chat { .ChatModel(p.models[i].clone()) } else { .AgentsModel(p.models[i].clone()) }) }
+    }
+    out
+}
+
+priv fn about_program(id: str) -> str {
+    match id {
+        "claude" => "Claude Code"
+        "codex" => "OpenAI's Codex CLI"
+        "gemini" => "Google's Gemini CLI"
+        "cursor" => "Cursor's command line agent"
+        "opencode" => "OpenCode, with the model it is set up for"
+        _ => ""
+    }
+}
+
+/// "~/.claude-work" for the owner's own folder.
+priv fn tilde(path: str) -> str {
+    let i = path.rfind("/") ?? return path.clone()
+    "~/${path[i + 1..]}"
+}
+
+/// How a model slug reads: "Sonnet 5.6" for claude-sonnet-5-6, "GPT-6.3 Astra" for gpt-6.3-astra.
+pub fn model_name(slug: str) -> str {
+    let parts = std.text.split(slug, "-")
+    if slug.starts_with("claude-") && parts.len() > 1 {
+        let numbers: Vec<str> = []
+        for i in 2..parts.len() { numbers.push(parts[i].clone()) }
+        return "${std.text.upper(parts[1][0..1])}${parts[1][1..]} ${std.text.join(numbers, ".")}".trim()
+    }
+    if slug.starts_with("gpt-") && parts.len() > 1 {
+        let rest: Vec<str> = []
+        for i in 2..parts.len() { rest.push("${std.text.upper(parts[i][0..1])}${parts[i][1..]}") }
+        return "GPT-${parts[1]} ${std.text.join(rest, " ")}".trim()
+    }
+    slug.clone()
+}
+
+priv fn brain_group(mut v: ui.View<Msg>, s: State, key: str, heading: str, b: Brain, chat: bool) {
+    let p = provider_of(b.provider)
+    let all = programs(s, b, chat)
+    let current = match all.find({ o => o.on }) { .Some(o) => o.name.clone(), .None => p.name.clone() }
+    let how = if p.quiet { "It thinks with every tool turned off." } else { "It is asked for the answer's shape in words, and may look things up on the web." }
+    let said = if chat { "Answers you in Chat and when you talk." } else { "Plans, reviews and the other agents that look at what Lyla keeps." }
+    group(mut v, key, heading) { mut v =>
+        setting(mut v, "program", true, "Program", "$said $how") { mut v => select(mut v, current, s.picking == "$key/program", .Pick("$key/program")) }
+        if s.picking == "$key/program" {
+            for i in 0..all.len() { pick_row(mut v, i, all[i].name, all[i].about, all[i].on, all[i].msg.clone()) }
         }
+        let shown = if b.model.is_empty() { "Default" } else { model_name(b.model) }
+        setting(mut v, "model", false, "Model", if p.models.is_empty() { "${p.name} uses the model it is set up for." } else { "Default lets ${p.name} pick." }) { mut v =>
+            if !p.models.is_empty() { select(mut v, shown, s.picking == "$key/model", .Pick("$key/model")) }
+        }
+        if s.picking == "$key/model" && !p.models.is_empty() {
+            pick_row(mut v, 0, "Default", "${p.name} picks", b.model.is_empty(), if chat { .ChatModel("") } else { .AgentsModel("") })
+            for i in 0..p.models.len() { pick_row(mut v, i + 1, model_name(p.models[i]), p.models[i], b.model == p.models[i], if chat { .ChatModel(p.models[i].clone()) } else { .AgentsModel(p.models[i].clone()) }) }
+        }
+    }
+}
+
+/// A closed select: what is picked, and a chevron. It never breaks its words over two lines.
+priv fn select(mut v: ui.View<Msg>, value: str, open: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0), radius: 9.0, bg: .Some(ink(if open { PICKED } else { RAISED })), hover_bg: .Some(ink(PICKED)), border_w: 1.0, border: edge(0.12) })
+    let text = v.style(words(14.0, TEXT))
+    v.row("select", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(if open { "$value, close the choices" } else { "$value, change it" })
+        v.text("value", value, text)
+        v.system_symbol("chevron", if open { "chevron.up" } else { "chevron.down" }, 12.0, 10.0, 1, .Color { color: ink(MUTED) })
+    }
+}
+
+/// One choice in an open select, with a check on the picked one.
+priv fn pick_row(mut v: ui.View<Msg>, i: u64, name: str, about: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 30.0, top: 9.0, right: 18.0, bottom: 9.0 }, bg: .Some(if on { ink(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(ink(PICKED)) })
+    let title = v.style(words(14.0, TEXT))
+    let small = v.style(words(12.5, MUTED))
+    v.row_ix(i, ui.Box { gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_radio(on)
+        v.describe_click_label(name)
+        v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("name", name, .Fill, .Hug, title)
+            if !about.is_empty() { v.text_box("about", about, .Fill, .Hug, small) }
+        }
+        if on { v.system_symbol("check", "checkmark", 14.0, 12.0, 1, .Color { color: ink(ORANGE) }) }
     }
 }
 

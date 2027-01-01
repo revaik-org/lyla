@@ -18,6 +18,8 @@ else
     # So a copy in Applications still knows which checkout to update. A shared build has none.
     source="export LYLA_SOURCE=\"$PWD\""
 fi
+# The commit, so the nightly channel can tell a newer one. A folder that is not a git checkout has none.
+commit="export LYLA_COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null || true)"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build lyla.main -o "$app/Contents/MacOS/lyla-window" &
 window=$!
@@ -42,6 +44,7 @@ here=\$(cd "\$(dirname "\$0")" && pwd)
 export PATH="\$here:$found\$HOME/.t3/bin:\$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 $account
 $source
+$commit
 # Claude can be somewhere only the login shell knows, such as a Node version manager.
 command -v claude >/dev/null || PATH="\$PATH:\$(/bin/zsh -lic 'printf "\\n%s" "\$PATH"' 2>/dev/null | tail -1)"
 # Without it, claude -p starts before the claude.ai connectors are ready, so the Google agents see no Gmail or Calendar.

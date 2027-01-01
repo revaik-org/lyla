@@ -1,5 +1,6 @@
 # Checks and builds Lyla on macOS, Linux and Windows. For a published release it also
 # attaches the Linux and Windows folders as zips, so people can run Lyla without building it.
+# nightly.yml calls it with the tag `nightly` and the branch `main`.
 name: build
 
 on:
@@ -9,6 +10,14 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to attach the zips to
+        type: string
+      ref:
+        description: What to build, when not the commit that started the run
+        type: string
 
 permissions:
   contents: write
@@ -22,6 +31,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install Blood
         run: |
           curl -fsSL -o b.tgz "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
@@ -38,6 +49,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install the system libraries and clang
         run: |
           sudo apt-get update
@@ -71,8 +84,8 @@ jobs:
           name: lyla-linux-x86_64
           path: lyla-linux-x86_64.zip
       - name: Attach to the release
-        if: github.event_name == 'release'
-        run: gh release upload "${{ github.event.release.tag_name }}" lyla-linux-x86_64.zip --clobber
+        if: github.event_name == 'release' || inputs.tag
+        run: gh release upload "${{ inputs.tag || github.event.release.tag_name }}" lyla-linux-x86_64.zip --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -80,6 +93,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install Blood
         shell: pwsh
         run: |
@@ -100,8 +115,8 @@ jobs:
           name: lyla-windows-x86_64
           path: lyla-windows-x86_64.zip
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.tag
         shell: pwsh
-        run: gh release upload "${{ github.event.release.tag_name }}" lyla-windows-x86_64.zip --clobber
+        run: gh release upload "${{ inputs.tag || github.event.release.tag_name }}" lyla-windows-x86_64.zip --clobber
         env:
           GH_TOKEN: ${{ github.token }}

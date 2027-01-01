@@ -19,6 +19,7 @@ set "PATH=%here%;%USERPROFILE%\.t3\bin;%USERPROFILE%\.local\bin;%ProgramFiles%\G
 set "LYLA_APP=%here:~0,-1%"
 set "LYLA_MAC=%COMPUTERNAME%"
 set "LYLA_SOURCE=__SOURCE__"
+set "LYLA_COMMIT=__COMMIT__"
 start "" "%here%lyla-window.exe" %*
-'@.Replace('__SOURCE__', (Get-Location).Path) | Set-Content -Encoding ascii "$out\lyla.cmd"
+'@.Replace('__SOURCE__', (Get-Location).Path).Replace('__COMMIT__', "$(git rev-parse --short=7 HEAD 2>$null)") | Set-Content -Encoding ascii "$out\lyla.cmd"
 Write-Host "Built $(Resolve-Path $out)"

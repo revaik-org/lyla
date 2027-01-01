@@ -237,6 +237,8 @@ pub struct Settings {
     pub agents: Brain = Brain {}
     /// The address of the owner's Lyla server. Empty until they set it, and sync stays off until then.
     pub server: str = ""
+    /// Where updates come from: "stable", the releases on `production`, or "nightly", the newest code on `main`.
+    pub channel: str = "stable"
     /// What listens: "parakeet" (Mac only), "tinyasr", or empty for Parakeet where it is built and TinyASR elsewhere.
     pub ears: str = ""
     /// The language TinyASR listens in, as a code of its model list. Parakeet hears the language by itself.
@@ -371,8 +373,13 @@ pub struct State {
     pub staying: bool = false
     /// The checkout the app was built from, where Update pulls. Empty when there is none.
     pub source: str = ""
-    /// The newest release on GitHub, without the "v". Empty until the first look.
+    /// The newest release on GitHub, without the "v", or on the nightly channel the newest commit on `main`, cut to 7.
+    /// Empty until the first look.
     pub newest: str = ""
+    /// The commit this build was made from, cut to 7, as the build wrote it. Empty when it is not known.
+    pub commit: str = ""
+    /// The dropdown open under Models, such as "chat/program". Empty when none is.
+    pub picking: str = ""
     /// Run the update after this frame.
     pub update_want: bool = false
     pub updating: bool = false
@@ -451,7 +458,7 @@ pub struct State {
 }
 
 @derive(Eq, Show)
-pub enum Msg { Draft(str), Send, Say, NewChat, Chat(str), Pin(str), Drop(str), Seek(str), Look, Rail, Theme(u64), Suggest(str), Stop, NewNote, Note(str), Write(str), Title(str), Body(str), Close, Shred, Mood(str), Month(i64), Find(str), Mark(u64), Talk, Hush, Toggle(u64), Finish(u64), Card(str), Move(str), Discard, Meet(str), Hire, Code, Side(u64), Go, Add(u64), Item(u64), Every(str), Day(str), Shift(i64), Fire, Show(u64), Open(str), Copy(str), Settings(u64), Forget(u64), Reveal, Stay, Retry, Pair, Unpair, Remove(u64), Keep(u64), Start(u64), Skip(u64), Phone, PhoneStarts, Speak, ChatWith(str), ChatModel(str), ChatClaude(str), Preview(bool), Dismiss, AgentsWith(str), AgentsModel(str), AgentsClaude(str), Update, Restart, Ears(str), VoiceLanguage(str), Tick }
+pub enum Msg { Draft(str), Send, Say, NewChat, Chat(str), Pin(str), Drop(str), Seek(str), Look, Rail, Theme(u64), Suggest(str), Stop, NewNote, Note(str), Write(str), Title(str), Body(str), Close, Shred, Mood(str), Month(i64), Find(str), Mark(u64), Talk, Hush, Toggle(u64), Finish(u64), Card(str), Move(str), Discard, Meet(str), Hire, Code, Side(u64), Go, Add(u64), Item(u64), Every(str), Day(str), Shift(i64), Fire, Show(u64), Open(str), Copy(str), Settings(u64), Forget(u64), Reveal, Stay, Retry, Pair, Unpair, Remove(u64), Keep(u64), Start(u64), Skip(u64), Phone, PhoneStarts, Speak, ChatWith(str), ChatModel(str), ChatClaude(str), Preview(bool), Dismiss, Channel(str), Pick(str), AgentsWith(str), AgentsModel(str), AgentsClaude(str), Update, Restart, Ears(str), VoiceLanguage(str), Tick }
 
 pub const TABS: [str; 5] = ["Talk", "Chat", "Agents", "Notes", "Journal"]
 pub const CHAT: u64 = 1
@@ -465,7 +472,7 @@ pub const SECTIONS: [(str, str); 6] = [("General", "gearshape"), ("Account and p
 pub const MODELS: u64 = 3
 pub const MEMORY: u64 = 4
 /// `build.sh` reads it for the app, too.
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.3.0"
 priv const BARS: u64 = 30
 
 pub const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -831,6 +838,12 @@ pub fn on_claude(b: Brain, home: str) -> Brain {
     Brain { model: if b.provider == "claude" { b.model.clone() } else { "" }, home: home.clone() }
 }
 
+/// Whether there is something newer to update to on the owner's channel.
+pub fn fresh(s: State) -> bool {
+    if s.settings.channel == "nightly" { !s.newest.is_empty() && !s.commit.is_empty() && s.newest != s.commit }
+    else { newer(s.newest, VERSION) }
+}
+
 pub fn tiny_ears(s: State) -> bool { s.settings.ears == "tinyasr" || !s.has_parakeet }
 
 /// Takes in one line from the listening program.
@@ -1038,12 +1051,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .PhoneStarts => { s.settings.phone_starts = !s.settings.phone_starts && s.settings.phone; s.settings_changed = true }
         // A new program starts on its own default model.
-        .ChatWith(p) => { s.settings.chat = Brain { provider: p.clone() }; s.settings_changed = true }
-        .ChatModel(m) => { s.settings.chat.model = m.clone(); s.settings_changed = true }
-        .AgentsWith(p) => { s.settings.agents = Brain { provider: p.clone() }; s.settings_changed = true }
-        .AgentsModel(m) => { s.settings.agents.model = m.clone(); s.settings_changed = true }
-        .ChatClaude(h) => { s.settings.chat = on_claude(s.settings.chat, h); s.settings_changed = true }
-        .AgentsClaude(h) => { s.settings.agents = on_claude(s.settings.agents, h); s.settings_changed = true }
+        .ChatWith(p) => { s.settings.chat = Brain { provider: p.clone() }; s.settings_changed = true; s.picking = "" }
+        .ChatModel(m) => { s.settings.chat.model = m.clone(); s.settings_changed = true; s.picking = "" }
+        .AgentsWith(p) => { s.settings.agents = Brain { provider: p.clone() }; s.settings_changed = true; s.picking = "" }
+        .AgentsModel(m) => { s.settings.agents.model = m.clone(); s.settings_changed = true; s.picking = "" }
+        .ChatClaude(h) => { s.settings.chat = on_claude(s.settings.chat, h); s.settings_changed = true; s.picking = "" }
+        .AgentsClaude(h) => { s.settings.agents = on_claude(s.settings.agents, h); s.settings_changed = true; s.picking = "" }
+        .Pick(what) => s.picking = if s.picking == what { "" } else { what.clone() }
+        // The other channel has other news, so the last look no longer counts.
+        .Channel(c) => if c != s.settings.channel && !s.updating { s.settings.channel = c.clone(); s.settings_changed = true; s.newest = ""; s.update_says = "" }
         .Retry => if !s.busy { s.error = ""; s.ask = true }
         // Wakes the window loop, which looks in on the model and the microphone.
         .Tick => s.beat = if s.busy { s.beat + 1 } else { 0 }

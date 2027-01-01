@@ -1028,12 +1028,48 @@ test "TinyASR listens when it is picked or when Parakeet is not built, in the ch
 test "each system reads aloud, updates and restarts with its own programs" {
     assert voice_command("mac").program == "/usr/bin/say" && voice_command("linux").args == ["--stdin"]
     assert voice_command("windows").program == "powershell"
-    assert update_command("windows", "C:/code", "").args[4] == std.path.join("C:/code", "lyla.ps1")
-    assert update_command("linux", "/code", "").program == "/bin/sh" && update_command("mac", "/code", "").args[0] == "-lic"
+    assert update_command("windows", "C:/code", "", false).args[4] == std.path.join("C:/code", "lyla.ps1")
+    assert update_command("linux", "/code", "", false).program == "/bin/sh" && update_command("mac", "/code", "", false).args[0] == "-lic"
     // A copy outside the checkout gets the new build in its place.
-    let mac = update_command("mac", "/code", "/Users/me/Applications/Lyla.app")
+    let mac = update_command("mac", "/code", "/Users/me/Applications/Lyla.app", true)
     assert mac.args[1].contains("ditto \"$$1/build/Lyla.app\" \"$$2.new\"") && mac.args[3] == "/code" && mac.args[4] == "/Users/me/Applications/Lyla.app"
-    assert update_command("linux", "/code", "/opt/lyla").args[1].contains("cp -R \"$$1/build/lyla\"")
+    assert update_command("linux", "/code", "/opt/lyla", false).args[1].contains("cp -R \"$$1/build/lyla\"")
+    // The channel picks the branch.
+    assert mac.args[1].contains("./lyla update nightly") && update_command("windows", "C:/code", "", false).args[6] == "stable"
+}
+
+test "Models names each Claude account and reads model slugs as words" {
+    assert model_name("claude-sonnet-5-6") == "Sonnet 5.6" && model_name("claude-fable-5-2") == "Fable 5.2"
+    assert model_name("gpt-6.3-astra") == "GPT-6.3 Astra" && model_name("odd") == "odd"
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.claude_homes = [ClaudeHome { name: "Claude personal", path: "/h/.claude-personal" }, ClaudeHome { name: "Claude work", path: "/h/.claude-work" }]
+        s.claude_home = "/h/.claude-personal"
+        let all = programs(s, Brain {}, true)
+        assert all.len() == 6 && all[0].name == "Claude personal" && all[0].on && !all[1].on && all[0].about.contains("~/.claude-personal")
+        press(mut s, .Pick("chat/program"))
+        assert s.picking == "chat/program"
+        press(mut s, .ChatClaude("/h/.claude-work"))
+        assert s.picking == "" && s.settings.chat.home == "/h/.claude-work" && programs(s, s.settings.chat, true)[1].on
+    }
+}
+
+test "the nightly channel compares commits, and switching looks again" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.newest = "0.9.0"
+        assert fresh(s)
+        press(mut s, .Channel("nightly"))
+        assert s.settings.channel == "nightly" && s.newest == "" && !fresh(s)
+        s.commit = "abc1234"
+        s.newest = "abc1234"
+        assert !fresh(s)
+        s.newest = "def5678"
+        assert fresh(s)
+        s.updating = true
+        press(mut s, .Channel("stable"))
+        assert s.settings.channel == "nightly"
+    }
 }
 
 test "outside the Mac, the text box is Blood's own field and Return sends" {

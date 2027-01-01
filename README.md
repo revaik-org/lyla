@@ -127,6 +127,8 @@ While her window is open, Lyla asks GitHub for the newest release when she start
 
 The button runs `./lyla update` in the folder the app was built from. That pulls the branch the folder is on, builds, and puts the last good build back if the build fails. When it is done, press Restart. The app remembers that folder, so a copy in Applications updates too: the new build takes the copy's place. If the folder was moved or deleted, the button is not there. Run `./lyla update` in the folder instead, and copy the new build again.
 
+Under Updates, "Update channel" picks Stable or Nightly. Stable follows the releases on the `production` branch. Nightly follows `main`, the newest code, which changes most days and sometimes breaks. Switching changes the branch of the folder at the next update. From a terminal, `./lyla update stable` and `./lyla update nightly` do the same. Each night GitHub also builds `main` for Linux and Windows and puts the zips on the [nightly pre-release](https://github.com/revaik-org/lyla/releases/tag/nightly).
+
 ## Give her to someone else
 
 ```sh

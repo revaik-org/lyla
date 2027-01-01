@@ -32,7 +32,7 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 
 Outside Blood: `ears/` is the Swift listening program, `ears-tiny/` is the Rust one with TinyASR (`cargo test` there), `menu.m` is the menu bar and window place, `pen.m` is the large text box, and `run_loop.c` lets the background mode show notifications. `build.sh` makes the app, `background.sh` registers the background process with launchd, and `lyla` wraps both.
 
-On Linux and Windows, `host_other.c` stands in for `menu.m`, `pen.m` and `run_loop.c`: no menu bar, no native text box, and pictures read from `pictures/*.rgba` beside the program. `scripts/pictures.swift` draws those from the SVGs on a Mac; run it again when an SVG in `assets/` changes. `scripts/build-linux.sh` and `scripts/build.ps1` make the app folder, `lyla.ps1` is the Windows `lyla`, and `.github/workflows/build.yml` builds all three systems. `s.system` is "mac", "linux" or "windows", and the few places that differ test it.
+On Linux and Windows, `host_other.c` stands in for `menu.m`, `pen.m` and `run_loop.c`: no menu bar, no native text box, and pictures read from `pictures/*.rgba` beside the program. `scripts/pictures.swift` draws those from the SVGs on a Mac; run it again when an SVG in `assets/` changes. `scripts/build-linux.sh` and `scripts/build.ps1` make the app folder, `lyla.ps1` is the Windows `lyla`, and `.github/workflows/build.yml` builds all three systems. `nightly.yml` builds `main` each night onto the `nightly` pre-release. `s.system` is "mac", "linux" or "windows", and the few places that differ test it.
 
 ## Build and test
 

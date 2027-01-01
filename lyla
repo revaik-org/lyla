@@ -24,7 +24,8 @@ usage: ./lyla <command>
   doctor             check the toolchain and the agent commands
   test               run blood test
   desk new <name>    how to make a desk (Lyla makes them)
-  update             pull the newest code, build, and roll back if the build fails
+  update [channel]   pull the newest code, build, and roll back if the build fails
+                     stable (production) or nightly (main); without one, the branch it is on
   logs               show the newest log lines
   background on|off  keep Lyla working while the window is closed (Mac only)
   help               show this
@@ -117,6 +118,16 @@ desk)
     exit 0
     ;;
 update)
+    case "${2:-}" in
+    stable) branch=production ;;
+    nightly) branch=main ;;
+    "") branch= ;;
+    *) fail "the channel is stable or nightly, not $2" ;;
+    esac
+    if [ -n "$branch" ] && [ "$(git rev-parse --abbrev-ref HEAD)" != "$branch" ]; then
+        git fetch -q origin || fail "git fetch failed"
+        git checkout -q "$branch" || fail "could not switch to $branch. Commit or put away your changes first"
+    fi
     git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || fail "this is not a git checkout with an upstream branch"
     git pull --ff-only || fail "git pull --ff-only failed"
     if ! (build); then

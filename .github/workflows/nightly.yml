@@ -1,0 +1,51 @@
+# Every night, builds the newest code on main and puts it on the `nightly` pre-release, replacing the
+# last one. Nights when main did not change are skipped. Lyla's Nightly channel follows main the same way.
+name: nightly
+
+on:
+  schedule:
+    - cron: "30 21 * * *"   # 03:00 in India
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.look.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(git rev-parse HEAD)
+          old=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          if [ "$head" = "$old" ] && [ "${{ github.event_name }}" = schedule ]; then
+            echo "main has not changed since the last nightly"
+            echo changed=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git tag -f nightly
+          git push -f origin nightly
+          short=$(git rev-parse --short=7 HEAD)
+          notes="The newest code on main, commit $short, built $(date -u +%Y-%m-%d). It gets new things first, and sometimes breaks. For tested releases, use the latest release instead."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release edit nightly --prerelease --title "Nightly $short" --notes "$notes"
+          else
+            gh release create nightly --prerelease --title "Nightly $short" --notes "$notes" --verify-tag
+          fi
+          echo changed=true >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: nightly
+      ref: main

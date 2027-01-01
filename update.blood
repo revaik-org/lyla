@@ -3,6 +3,7 @@
 namespace lyla
 
 priv const RELEASES: str = "https://api.github.com/repos/revaik-org/lyla/releases/latest"
+priv const MAIN: str = "https://api.github.com/repos/revaik-org/lyla/commits/main"
 priv const LOOK_EVERY_NS: u64 = 21_600_000_000_000
 priv const RELEASE_NS: u64 = 30_000_000_000
 // A build from scratch takes a few minutes, with Swift's packages fetched the first time.
@@ -11,12 +12,16 @@ priv const UPDATE_NS: u64 = 1_200_000_000_000
 @derive(std.Json)
 priv struct Release { tag_name: str }
 
+@derive(std.Json)
+priv struct Commit { sha: str }
+
 @derive(Copy)
 priv enum UpdateJob { Looking, Updating }
 
-pub struct Updates { going: Option<Thought>, doing: UpdateJob, next: u64 }
+/// `looked` is the channel of the last look, so a switch looks again at once.
+pub struct Updates { going: Option<Thought>, doing: UpdateJob, next: u64, looked: str }
 
-pub fn Updates.new() -> Updates { Updates { going: .None, doing: .Looking, next: 0 } }
+pub fn Updates.new() -> Updates { Updates { going: .None, doing: .Looking, next: 0, looked: "" } }
 
 pub fn Updates.stop(move u: Updates) needs { std.sys.Process } {
     let Updates { going, .. } = move u
@@ -67,7 +72,10 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
             .Done { out, err } => match u.doing {
                 .Looking => {
                     // A failed look says nothing. It tries again next time.
-                    if (try std.json.decode<Release>(out)) is .Ok(r) {
+                    // A new nightly comes most days, so it shows in Settings without a notification.
+                    if u.looked == "nightly" {
+                        if (try std.json.decode<Commit>(out)) is .Ok(c) { s.newest = c.sha[0..std.num.min(7u64, c.sha.len())].clone() }
+                    } else if (try std.json.decode<Release>(out)) is .Ok(r) {
                         let tag = bare(r.tag_name)
                         if newer(tag, VERSION) && tag != s.newest && !s.updated {
                             // Without a notification the news still shows in Settings.
@@ -93,15 +101,16 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
             if s.update_want && !s.source.is_empty() {
                 s.update_want = false
                 // A login shell, because the app does not see the PATH where Blood and Swift are.
-                let cmd = update_command(s.system, s.source, s.app)
+                let cmd = update_command(s.system, s.source, s.app, s.settings.channel == "nightly")
                 match move try run_child(cmd, "", UPDATE_NS) {
                     .Ok(t) => { u.doing = .Updating; drop_thought(std.mem.replace(mut u.going, .Some(move t))); s.updating = true; s.update_says = "Updating. This takes a few minutes." }
                     .Err(e) => s.update_says = "I could not start the update: ${e.kind.message()}"
                 }
-            } else if std.sys.Clock.now() >= u.next {
+            } else if std.sys.Clock.now() >= u.next || u.looked != s.settings.channel {
                 u.next = std.sys.Clock.now() + LOOK_EVERY_NS
+                u.looked = s.settings.channel.clone()
                 let cmd = std.sys.command("curl")
-                cmd.args = ["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]
+                cmd.args = ["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", if u.looked == "nightly" { MAIN } else { RELEASES }]
                 if (try run_child(cmd, "", RELEASE_NS)) is .Ok(t) { u.doing = .Looking; drop_thought(std.mem.replace(mut u.going, .Some(move t))) }
             }
         }
@@ -110,11 +119,13 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
 
 /// `./lyla update` in the checkout, through a shell that knows where Blood, Swift and Rust are.
 /// When `app` is a copy outside the checkout, the new build then takes its place, so Restart opens it.
-pub fn update_command(system: str, source: str, app: str) -> std.sys.Command {
+/// `nightly` picks the branch: `main` when true, `production` when false.
+pub fn update_command(system: str, source: str, app: str, nightly: bool) -> std.sys.Command {
+    let which = if nightly { "nightly" } else { "stable" }
     // shortcut: on Windows a copy outside the checkout is not replaced, add it to lyla.ps1 if people copy the folder.
     if system == "windows" {
         let cmd = std.sys.command("powershell")
-        cmd.args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(source, "lyla.ps1"), "update"]
+        cmd.args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(source, "lyla.ps1"), "update", which]
         return cmd
     }
     // A login shell, because the app does not see the PATH where the tools are.
@@ -123,7 +134,7 @@ pub fn update_command(system: str, source: str, app: str) -> std.sys.Command {
     let copy = if system == "mac" { "ditto" } else { "cp -R" }
     // The copy is made beside it first, so a failed copy leaves the old app whole.
     let swap = "if [ -n \"$$2\" ] && ! [ \"$$2\" -ef \"$$1/$built\" ]; then rm -rf \"$$2.new\" && $copy \"$$1/$built\" \"$$2.new\" && rm -rf \"$$2\" && mv \"$$2.new\" \"$$2\"; fi"
-    cmd.args = [if system == "mac" { "-lic" } else { "-lc" }, "cd \"$$1\" && ./lyla update && $swap", "sh", source.clone(), app.clone()]
+    cmd.args = [if system == "mac" { "-lic" } else { "-lc" }, "cd \"$$1\" && ./lyla update $which && $swap", "sh", source.clone(), app.clone()]
     cmd
 }
 

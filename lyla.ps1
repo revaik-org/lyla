@@ -1,6 +1,6 @@
 # lyla.ps1: the control command on Windows. The Mac and Linux one is ./lyla.
 # See docs/open-source-plan.md, "Setup and control scripts".
-param([string]$Command = 'help')
+param([string]$Command = 'help', [string]$Channel = '')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $app = 'build\lyla'
@@ -72,6 +72,7 @@ usage: .\lyla.ps1 <command>
   doctor     check the toolchain and the agent commands
   test       run blood test
   update     pull the newest code, build, and roll back if the build fails
+             add stable (production) or nightly (main) to switch channel
   help       show this
 '@
 }
@@ -87,6 +88,12 @@ switch ($Command) {
     'doctor' { Doctor }
     'test' { blood test; exit $LASTEXITCODE }
     'update' {
+        $branch = switch ($Channel) { 'stable' { 'production' } 'nightly' { 'main' } '' { '' } default { Fail "the channel is stable or nightly, not $Channel" } }
+        if ($branch -and (git rev-parse --abbrev-ref HEAD) -ne $branch) {
+            git fetch -q origin
+            git checkout -q $branch
+            if ($LASTEXITCODE -ne 0) { Fail "could not switch to $branch. Commit or put away your changes first" }
+        }
         git rev-parse --abbrev-ref '@{u}' 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { Fail 'this is not a git checkout with an upstream branch' }
         git pull --ff-only

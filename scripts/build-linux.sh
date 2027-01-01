@@ -17,7 +17,8 @@ cat > "$out/lyla-app" <<EOF
 #!/bin/sh
 # The checkout it was built in, so a copy elsewhere can still update.
 LYLA_SOURCE="$PWD"
-export LYLA_SOURCE
+LYLA_COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null || true)
+export LYLA_SOURCE LYLA_COMMIT
 EOF
 cat >> "$out/lyla-app" <<'EOF'
 here=$(cd "$(dirname "$0")" && pwd)
