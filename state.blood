@@ -437,7 +437,7 @@ pub const SECTIONS: [(str, str); 6] = [("General", "gearshape"), ("Account and p
 pub const MODELS: u64 = 3
 pub const MEMORY: u64 = 4
 /// `build.sh` reads it for the app, too.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 priv const BARS: u64 = 30
 
 pub const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
