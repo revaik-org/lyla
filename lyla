@@ -1,10 +1,16 @@
 #!/bin/sh
 # lyla: the control command for working on the app. See docs/open-source-plan.md, "Setup and control scripts".
-# The app is still build/Lyla.app and the data folder is still ~/Lyla. Only the command has the new name.
+# On a Mac it builds build/Lyla.app, on Linux the folder build/lyla. Windows has lyla.ps1.
 set -eu
 cd "$(dirname "$0")"
-app=build/Lyla.app
-good=build/last-good/Lyla.app
+if [ "$(uname -s)" = Darwin ]; then
+    mac=1; app=build/Lyla.app; good=build/last-good/Lyla.app; builder=./build.sh
+else
+    mac=; app=build/lyla; good=build/last-good/lyla; builder=scripts/build-linux.sh
+fi
+# ditto keeps a Mac code signature intact, which cp -R does not promise.
+keep() { if [ -n "$mac" ]; then ditto "$1" "$2"; else cp -R "$1" "$2"; fi; }
+open_app() { if [ -n "$mac" ]; then open "$1"; else nohup "$1/lyla-app" >/dev/null 2>&1 & fi; }
 
 fail() { echo "lyla: $*" >&2; exit 1; }
 
@@ -13,14 +19,14 @@ usage() {
 usage: ./lyla <command>
 
   build              check, lint, test and build; keeps a copy of a build that worked
-  run                open build/Lyla.app, or the last good build if it is missing
-  rollback           put the last good build back in build/Lyla.app
+  run                open the app, or the last good build if it is missing
+  rollback           put the last good build back
   doctor             check the toolchain and the agent commands
   test               run blood test
   desk new <name>    how to make a desk (Lyla makes them)
   update             pull the newest code, build, and roll back if the build fails
   logs               show the newest log lines
-  background on|off  keep Lyla working while the window is closed
+  background on|off  keep Lyla working while the window is closed (Mac only)
   help               show this
 USAGE
 }
@@ -29,19 +35,18 @@ build() {
     echo "lyla: blood check"; blood check || fail "blood check failed"
     echo "lyla: blood lint"; blood lint || fail "blood lint failed"
     echo "lyla: blood test"; blood test || fail "blood test failed"
-    echo "lyla: ./build.sh"; ./build.sh || fail "./build.sh failed"
+    echo "lyla: $builder"; $builder || fail "$builder failed"
     rm -rf "$good"
     mkdir -p build/last-good
-    # ditto keeps the code signature intact, which cp -R does not promise.
-    ditto "$app" "$good"
+    keep "$app" "$good"
     echo "lyla: built $app and kept a copy in $good"
 }
 
 rollback() {
     [ -d "$good" ] || fail "there is no last good build in $good"
     rm -rf "$app"
-    ditto "$good" "$app"
-    echo "lyla: build/Lyla.app is the last good build again"
+    keep "$good" "$app"
+    echo "lyla: $app is the last good build again"
 }
 
 # One line per check. $1 is the name, $2 the command to test, $3 how to fix it.
@@ -59,9 +64,19 @@ doctor() {
     else
         echo "missing  blood: install $want from https://github.com/anomalyco/blood"; broken=1
     fi
-    if xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then echo "ok       swift ($(xcode-select -p))"
-    else echo "missing  swift: run xcode-select --install, or install Xcode"; broken=1; fi
-    check cargo cargo "optional on a Mac, for TinyASR: install Rust from https://rustup.rs" || true
+    if [ -n "$mac" ]; then
+        if xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then echo "ok       swift ($(xcode-select -p))"
+        else echo "missing  swift: run xcode-select --install, or install Xcode"; broken=1; fi
+        check cargo cargo "optional on a Mac, for TinyASR: install Rust from https://rustup.rs" || true
+    else
+        check cargo cargo "install Rust from https://rustup.rs, for TinyASR" || broken=1
+        check clang clang "install clang 19 or newer (apt.llvm.org), which Blood uses for C" || broken=1
+        if [ -f /usr/local/lib/libwgpu_native.so ]; then echo "ok       wgpu-native"
+        else echo "missing  wgpu-native: put v29 in /usr/local/lib and /usr/local/include/webgpu, see SETUP.md"; broken=1; fi
+        if pkg-config --exists wayland-client xkbcommon xcb harfbuzz fontconfig freetype2 alsa 2>/dev/null; then echo "ok       system libraries"
+        else echo "missing  system libraries: see SETUP.md for the apt install line"; broken=1; fi
+        check espeak-ng espeak-ng "optional, to hear answers read aloud: apt install espeak-ng" || true
+    fi
     check claude claude "install Claude Code from https://claude.com/claude-code and sign in" || true
     check codex codex "optional, install from https://github.com/openai/codex" || true
     check gemini gemini "optional, install the Gemini CLI" || true
@@ -89,8 +104,8 @@ logs() {
 case "${1:-help}" in
 build) build ;;
 run)
-    if [ -d "$app" ]; then open "$app"
-    elif [ -d "$good" ]; then echo "lyla: $app is missing, opening $good"; open "$good"
+    if [ -d "$app" ]; then open_app "$app"
+    elif [ -d "$good" ]; then echo "lyla: $app is missing, opening $good"; open_app "$good"
     else fail "there is no build yet, run ./lyla build"; fi
     ;;
 rollback) rollback ;;
@@ -111,7 +126,7 @@ update)
     fi
     ;;
 logs) logs ;;
-background) shift; exec ./background.sh "$@" ;;
+background) [ -n "$mac" ] || fail "the background mode is Mac only for now"; shift; exec ./background.sh "$@" ;;
 help|-h|--help) usage ;;
 *) usage >&2; exit 2 ;;
 esac

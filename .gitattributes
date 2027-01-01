@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.rgba binary
+*.png binary
+*.gz binary

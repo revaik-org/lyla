@@ -2,7 +2,14 @@
 namespace lyla
 
 pub fn home() -> str needs { std.sys.Env } {
-    std.sys.Env.var_non_empty("LYLA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? ".", "Lyla")
+    let user = std.sys.Env.var_non_empty("HOME") ?? std.sys.Env.var_non_empty("USERPROFILE") ?? "."
+    std.sys.Env.var_non_empty("LYLA_HOME") ?? std.path.join(user, "Lyla")
+}
+
+/// "mac", "windows" or "linux".
+pub fn system() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("OS") == .Some("Windows_NT") { return "windows" }
+    if (try std.sys.Fs.exists("/System/Library/CoreServices")) == .Ok(true) { "mac" } else { "linux" }
 }
 
 /// Moves the clock on, and brings in the new day's plan after midnight.
@@ -29,6 +36,7 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     // The one in the background always works in the usual folder, so a test cannot switch it.
     s.app = if std.sys.Env.var_non_empty("LYLA_HOME") is .Some(_) { "" } else { std.sys.Env.var_non_empty("LYLA_APP") ?? "" }
     s.stays = stays(s.app)
+    s.system = system()
     s.source = source_of(s.app)
     s.has_parakeet = !s.app.is_empty() && (try std.sys.Fs.exists(std.path.join(s.app, "Contents/MacOS/ears"))) == .Ok(true)
     s
@@ -327,16 +335,24 @@ priv fn background() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.s
     0
 }
 
+/// ui.desktop cannot open links or folders on Linux, so there the desktop's own opener does it.
+priv fn xdg_open(system: str, what: str) -> bool needs { std.sys.Process } {
+    if system != "linux" { return false }
+    let cmd = std.sys.command("xdg-open")
+    cmd.args = [what.clone()]
+    start_alone(cmd)
+}
+
 /// Between frames: opens a clicked link, does the chores and shows what they brought.
 /// True when it looked at the files again.
 priv fn errands(mut s: State, mut chores: Chores) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
     if !s.link.is_empty() {
         let url = std.mem.take(mut s.link)
-        if (try ui.desktop.open_url(url)) is .Err(_) { s.error = "I could not open $url" }
+        if (try ui.desktop.open_url(url)) is .Err(_) && !xdg_open(s.system, url) { s.error = "I could not open $url" }
     }
     if s.reveal {
         s.reveal = false
-        if (try ui.desktop.reveal_file(s.dir)) is .Err(_) { s.error = "I could not show ${s.dir}" }
+        if (try ui.desktop.reveal_file(s.dir)) is .Err(_) && !xdg_open(s.system, s.dir) { s.error = "I could not show ${s.dir}" }
     }
     // While someone types, once a second is enough.
     let now = std.sys.Clock.now()
@@ -371,8 +387,10 @@ pub fn main() -> u8 {
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
-        r.font(SERIF, "/System/Library/Fonts/NewYork.ttf")
-        r.font(SLANT, "HelveticaNeue-Italic") // the file of the system italic opens at its thinnest
+        if s.system == "mac" {
+            r.font(SERIF, "/System/Library/Fonts/NewYork.ttf")
+            r.font(SLANT, "HelveticaNeue-Italic") // the file of the system italic opens at its thinnest
+        }
         let going: Option<Thought> = .None
         let staying: Option<Thought> = .None
         let voice: Option<Thought> = .None
@@ -407,7 +425,7 @@ pub fn main() -> u8 {
             if s.newest != was.0 || s.update_says != was.1 || s.updating != was.2 { r.invalidate_all() }
             if s.restart {
                 s.restart = false
-                if relaunch(s.app) { r.request_quit() } else { s.error = "I could not open Lyla again. Quit it and open it yourself." }
+                if relaunch(s.system, s.app) { r.request_quit() } else { s.error = "I could not open Lyla again. Quit it and open it yourself." }
             }
             if live || s.busy != before.0 || s.time != before.1 || s.error != before.2 || s.server_says != before.3 || s.server_busy != before.4 || s.phone_says != before.5 || open_threads(s) != before.6 || s.looked != before.7 || s.awake != before.8 || s.staying != before.9 { r.invalidate_all() }
             if !s.copy.is_empty() {

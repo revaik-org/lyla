@@ -1,17 +1,22 @@
 #!/bin/sh
-# Sets up the app on macOS: checks the tools, then builds and opens it. Safe to run again.
+# Sets up the app on macOS or Linux: checks the tools, then builds and opens it. Safe to run again.
 # It never installs Blood by piping a remote script to sh. It says where to get it instead.
 set -eu
 cd "$(dirname "$0")/.."
 
 case "$(uname -s)" in
 Darwin) ;;
-Linux) echo "setup: Linux is not supported yet, see docs/open-source-plan.md" >&2; exit 1 ;;
-*) echo "setup: only macOS is supported for now" >&2; exit 1 ;;
+Linux)
+    # Linux needs clang, wgpu-native and some libraries instead of Xcode. doctor checks them.
+    ./lyla doctor || { echo "setup: install what is missing above (see \"On Linux\" in README.md), then run setup again" >&2; exit 1; }
+    ;;
+*) echo "setup: on Windows run scripts\\setup.ps1 in PowerShell" >&2; exit 1 ;;
 esac
 
-echo "setup: checking for the Xcode command line tools"
-if xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then
+if [ "$(uname -s)" = Linux ]; then
+    :
+elif xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then
+    echo "setup: checking for the Xcode command line tools"
     echo "setup: found them at $(xcode-select -p)"
 else
     echo "setup: they are missing. Run this, finish the installer, then run setup again:" >&2

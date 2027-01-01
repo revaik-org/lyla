@@ -152,9 +152,26 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
             }
         }
         v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-        v.col("pen", ui.Box { h: .Fill }) { mut v => v.describe_image(pen_hint(s)) }
+        if s.system == "mac" { v.col("pen", ui.Box { h: .Fill }) { mut v => v.describe_image(pen_hint(s)) } }
+        else { outside(s, mut v, x, wide) }
         v.spacer("over_dock", .Fill, .Fixed(4.0))
     }
+}
+
+/// The words of a note or day on Windows and Linux, as the file has them now, and a button that opens the file.
+// shortcut: Blood 0.0.25's multi-line editor needs the runner to pass it edits, use it here once ui.app does.
+priv fn outside(s: State, mut v: ui.View<Msg>, x: Sheet, wide: f32) {
+    let muted = v.style(words(13.0, MUTED))
+    let text = if x.tab == NOTES { match s.notes.find({ n => n.title == x.name }) { .Some(n) => n.text.clone(), .None => x.text.clone() } }
+        else { match s.journal.find({ p => p.title == x.name }) { .Some(p) => p.text.clone(), .None => x.text.clone() } }
+    v.row("edit", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        if x.name.is_empty() { v.text("first", "Give the note a title first.", muted) }
+        else {
+            button(mut v, "open", "Edit in your text editor", true, .Open(std.path.join(s.dir, "${if x.tab == NOTES { "notes" } else { "journal" }}/${x.name}.md")))
+            v.text("how", "Save it there, and it shows here.", muted)
+        }
+    }
+    v.scroll("words", ui.Box { h: .Fill }) { mut v => markdown(mut v, text, wide, s.copied) }
 }
 
 // ---- Journal

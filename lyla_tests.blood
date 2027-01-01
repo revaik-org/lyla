@@ -997,3 +997,21 @@ test "TinyASR listens when it is picked or when Parakeet is not built, in the ch
         assert ears_command(s).args[3] == "ml"
     }
 }
+
+test "each system reads aloud, updates and restarts with its own programs" {
+    assert voice_command("mac").program == "/usr/bin/say" && voice_command("linux").args == ["--stdin"]
+    assert voice_command("windows").program == "powershell"
+    assert update_command("windows", "C:/code").args[4] == std.path.join("C:/code", "lyla.ps1")
+    assert update_command("linux", "/code").program == "/bin/sh" && update_command("mac", "/code").args[0] == "-lic"
+}
+
+test "outside the Mac, the text box is Blood's own field and Return sends" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.system = "linux"
+        press(mut s, .Draft("Plan my day"))
+        assert s.draft == "Plan my day"
+        press(mut s, .Stay)
+        assert !s.staying
+    }
+}

@@ -12,5 +12,7 @@ Package {
     ffi: Ffi {
         symbols: ["lyla_*"]
         macos: Link { c_sources: ["run_loop.c", "menu.m", "pen.m"], c_flags: ["-fobjc-arc"], frameworks: ["CoreFoundation", "AppKit"] }
+        linux: Link { c_sources: ["host_other.c"] }
+        windows: Link { c_sources: ["host_other.c"] }
     }
 }

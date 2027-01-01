@@ -1,6 +1,6 @@
 # Setting up Lyla
 
-This file is for a coding agent (T3 Code, Claude Code, Codex) that was pointed at this repository and asked to set it up. It covers macOS only. Linux is not supported yet, and Windows is planned (see "Windows and Linux" in `docs/open-source-plan.md`).
+This file is for a coding agent (T3 Code, Claude Code, Codex) that was pointed at this repository and asked to set it up. The steps below are for macOS. On Linux, install what "On Linux" in `README.md` lists, then follow steps 1, 3, 4, 5 and 6 (`./lyla doctor` checks the Linux tools). On Windows, run `scripts\setup.ps1` in PowerShell, or `.\lyla.ps1 doctor`, `.\lyla.ps1 build` and `.\lyla.ps1 run`.
 
 The app builds to `build/Lyla.app`, the assistant inside it is called Lyla, and her data lives in `~/Lyla`. Do not create, edit or delete anything in `~/Lyla` yourself. The app makes it on first start.
 

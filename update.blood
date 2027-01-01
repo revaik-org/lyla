@@ -88,15 +88,14 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
             if s.update_want && !s.source.is_empty() {
                 s.update_want = false
                 // A login shell, because the app does not see the PATH where Blood and Swift are.
-                let cmd = std.sys.command("/bin/zsh")
-                cmd.args = ["-lic", "cd \"$$1\" && ./lyla update", "zsh", s.source.clone()]
+                let cmd = update_command(s.system, s.source)
                 match move try run_child(cmd, "", UPDATE_NS) {
                     .Ok(t) => { u.doing = .Updating; drop_thought(std.mem.replace(mut u.going, .Some(move t))); s.updating = true; s.update_says = "Updating. This takes a few minutes." }
                     .Err(e) => s.update_says = "I could not start the update: ${e.kind.message()}"
                 }
             } else if std.sys.Clock.now() >= u.next {
                 u.next = std.sys.Clock.now() + LOOK_EVERY_NS
-                let cmd = std.sys.command("/usr/bin/curl")
+                let cmd = std.sys.command("curl")
                 cmd.args = ["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]
                 if (try run_child(cmd, "", RELEASE_NS)) is .Ok(t) { u.doing = .Looking; drop_thought(std.mem.replace(mut u.going, .Some(move t))) }
             }
@@ -104,10 +103,33 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
     }
 }
 
+/// `./lyla update` in the checkout, through a shell that knows where Blood, Swift and Rust are.
+pub fn update_command(system: str, source: str) -> std.sys.Command {
+    if system == "windows" {
+        let cmd = std.sys.command("powershell")
+        cmd.args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(source, "lyla.ps1"), "update"]
+        return cmd
+    }
+    // A login shell, because the app does not see the PATH where the tools are.
+    let cmd = std.sys.command(if system == "mac" { "/bin/zsh" } else { "/bin/sh" })
+    cmd.args = [if system == "mac" { "-lic" } else { "-lc" }, "cd \"$$1\" && ./lyla update", "sh", source.clone()]
+    cmd
+}
+
 /// Opens the app again once this process has ended, so the new build starts with the lock free.
-pub fn relaunch(app: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.3; done; exec /usr/bin/open \"$$2\"", "sh", "${std.sys.Process.pid()}", app.clone()]
+pub fn relaunch(system: str, app: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(if system == "windows" { "powershell" } else { "/bin/sh" })
+    let pid = "${std.sys.Process.pid()}"
+    cmd.args = match system {
+        "windows" => ["-NoProfile", "-Command", "Wait-Process -Id $pid -ErrorAction SilentlyContinue; Start-Process (Join-Path '$app' 'lyla.cmd')"]
+        "linux" => ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.3; done; exec \"$$2/lyla-app\"", "sh", pid, app.clone()]
+        _ => ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.3; done; exec /usr/bin/open \"$$2\"", "sh", pid, app.clone()]
+    }
+    start_alone(cmd)
+}
+
+/// Starts a program that goes on after Lyla ends. False when it could not start.
+pub fn start_alone(cmd: std.sys.Command) -> bool needs { std.sys.Process } {
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
     match move try std.sys.spawn_io(cmd, opts) {
         .Ok(child) => match move std.sys.IoChild.detach(move child) {

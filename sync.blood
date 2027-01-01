@@ -297,7 +297,7 @@ pub fn replies(out: str) -> Vec<Reply> {
 }
 
 pub fn call(requests: str) -> Thought needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let cmd = std.sys.command("/usr/bin/curl")
+    let cmd = std.sys.command("curl")
     cmd.args = ["-q", "--fail-early", "-K", "-"]
     run_child(cmd, requests, NET_NS)?
 }
@@ -550,6 +550,8 @@ priv fn go(mut y: Sync, doing: Doing, move t: Thought) needs { std.sys.Process }
 priv fn begin(mut y: Sync, mut s: State) needs { std.sys.Clock, std.sys.Process, ui.desktop.CredentialHost } fails { std.sys.IoError } {
     let want = std.mem.take(mut s.server_want)
     if want == "in" {
+        // shortcut: the sign-in dialog is AppleScript, so Windows and Linux cannot sign in yet. Draw the form in Blood to fix it.
+        if s.system != "mac" { s.error = "Signing in to a Lyla server works only on a Mac for now."; return }
         if y.at.is_empty() { s.error = "Put the address of your Lyla server in ~/Lyla/settings.json first, as \"server\": \"https://...\"."; return }
         let cmd = std.sys.command("/usr/bin/osascript")
         cmd.args = ["-l", "JavaScript", "-e", DIALOG]

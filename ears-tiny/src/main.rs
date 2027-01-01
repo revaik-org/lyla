@@ -90,7 +90,8 @@ struct Round<'m> {
 }
 
 enum Input {
-    Mic(cpal::Stream),
+    // Held only so the stream stays open.
+    Mic(#[allow(dead_code)] cpal::Stream),
     File(std::sync::Arc<std::sync::atomic::AtomicBool>),
 }
 

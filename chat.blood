@@ -229,6 +229,9 @@ priv fn composer(s: State, mut v: ui.View<Msg>, w: f32, flush: bool) {
             let all = wrap(mut v, if s.heard.is_empty() { quiet_line(s) } else { s.heard.clone() }, line.font, w - 28.0)
             let from = if all.len() > 6 { all.len() - 6 } else { 0 }
             v.col("heard", ui.Box { min_h: least }) { mut v => stacked(mut v, "words", all.slice(from, all.len()), line, w - 28.0, 5.0) }
+        } else if s.system != "mac" {
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), ..words(16.0, TEXT) })
+            v.field("pen", pen_hint(s), s.draft, ui.FieldSpec { h: .Fixed(std.f32.max(least, 34.0)), style: st }) { move text => .Draft(move text) }
         } else { v.col("pen", ui.Box { h: .Fixed(std.f32.clamp(s.tall, least, 192.0)) }) { mut v => v.describe_image(pen_hint(s)) } }
         v.row("actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

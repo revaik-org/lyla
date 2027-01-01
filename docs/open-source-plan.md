@@ -193,13 +193,12 @@ Blood's UI toolkit already has native Windows and Linux backends, so most of Lyl
 
 One rule keeps modules portable: no OS-specific code outside a `host/` folder that has `mac`, `win` and `linux` files behind one interface.
 
+Status in 0.2.0: Lyla builds and runs on Linux (tested under X11 in Docker, arm64 and x86_64) and builds on Windows in GitHub Actions. Listening is TinyASR in `ears-tiny/`, not sherpa-onnx. The text box is Blood's single-line field, and notes and the journal open in an outside editor. Still Mac only: notifications, the server sign-in and the background mode. Icons are still SF Symbol names.
+
 Not yet verified:
 
-- whether the Blood compiler itself runs on Windows, which the rebuild pipeline needs
+- Lyla on a real Windows machine: the window, the microphone and the agents through Git's `sh`
 - whether the `t3` command runs on Windows
-- whether notifications through `ui.desktop` work on Windows and Linux
-
-A one-day build of today's Lyla on a Windows machine answers these and gives the real list of what breaks.
 
 ## Sync, web, mobile, self-hosting
 

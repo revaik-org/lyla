@@ -411,6 +411,8 @@ pub struct State {
     pub launch: Vec<Job> = []
     /// T3 Code runs on this Mac and has a project.
     pub has_t3: bool = false
+    /// "mac", "windows" or "linux". Set once when the window opens.
+    pub system: str = "mac"
     /// The Swift `ears` with Parakeet was built into the app. Only on a Mac.
     pub has_parakeet: bool = false
     /// The listening program has to start again, because what listens or its language changed.
@@ -1003,7 +1005,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.memory_changed = true
         }
         .Reveal => s.reveal = true
-        .Stay => if !s.app.is_empty() { s.staying = true }
+        .Stay => if !s.app.is_empty() && s.system == "mac" { s.staying = true }
         .Ears(e) => { s.settings.ears = e.clone(); s.settings_changed = true; s.ears_reset = true }
         .VoiceLanguage(l) => { s.settings.voice_language = l.clone(); s.settings_changed = true; s.ears_reset = true }
         .Update => if !s.source.is_empty() && !s.updating && !s.updated { s.update_want = true }

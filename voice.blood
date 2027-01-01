@@ -1,5 +1,17 @@
-/// Lyla's voice: the Mac's own `say` reads an answer aloud when the question was spoken.
+/// Lyla's voice: the system's own reads an answer aloud when the question was spoken. `say` on a Mac,
+/// Windows' speech through PowerShell, and espeak-ng on Linux.
 namespace lyla
+
+/// The program that reads text from its input aloud.
+pub fn voice_command(system: str) -> std.sys.Command {
+    let cmd = std.sys.command(match system { "windows" => "powershell", "linux" => "espeak-ng", _ => "/usr/bin/say" })
+    cmd.args = match system {
+        "windows" => ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())"]
+        "linux" => ["--stdin"]
+        _ => ["-f", "-"]
+    }
+    cmd
+}
 
 /// Starts reading what `s.to_say` asks for, stops when it asks for silence, and lets a finished reading go.
 pub fn speak(mut s: State, move going: Option<Thought>) -> Option<Thought> needs { std.sys.Process, std.sys.Clock } {
@@ -7,9 +19,7 @@ pub fn speak(mut s: State, move going: Option<Thought>) -> Option<Thought> needs
         .Some(text) => {
             drop_thought(move going)
             if text.is_empty() { return .None }
-            // shortcut: `say` is macOS only, give Windows and Linux their own voice in the host layer.
-            let cmd = std.sys.command("/usr/bin/say")
-            cmd.args = ["-f", "-"]
+            let cmd = voice_command(s.system)
             return match try run_child(cmd, text, 600_000_000_000) { .Ok(t) => .Some(move t), .Err(_) => .None }
         }
         .None => {}

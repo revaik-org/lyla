@@ -212,7 +212,7 @@ pub fn work(mut w: Work, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sy
 }
 
 priv fn shell_with(script: str, args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command("/bin/sh")
+    let cmd = std.sys.command("sh")
     cmd.args = ["-c", script.clone(), "lyla"]
     for a in args { cmd.args.push(a.clone()) }
     cmd

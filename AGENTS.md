@@ -14,7 +14,7 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 | `sync.blood` | keeps to-dos, notes and the journal the same here and on the server |
 | `brain.blood` | one process per question, the default character, the first talk, what agents are told and the answer schemas |
 | `providers.blood` | the programs Lyla can think with (Claude, Codex, Gemini CLI, Cursor, OpenCode), their commands, and which one runs the chat and each agent |
-| `voice.blood` | reads answers to spoken questions aloud with the Mac's `say` |
+| `voice.blood` | reads answers to spoken questions aloud: `say` on the Mac, System.Speech on Windows, `espeak-ng` on Linux |
 | `chores.blood` | reminders, and running agents when asked or due. Writes only `alerted`, `runs.json`, `news/` and `done/` |
 | `threads.blood` | T3 Code's coding agents through the `t3` command |
 | `phone.blood` | passes messages between the server and this Mac. This Mac asks the server, so nothing listens for connections |
@@ -31,6 +31,8 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 | `package.blood` | package, pinned toolchain, capabilities, dependencies and the C and Objective-C sources |
 
 Outside Blood: `ears/` is the Swift listening program, `ears-tiny/` is the Rust one with TinyASR (`cargo test` there), `menu.m` is the menu bar and window place, `pen.m` is the large text box, and `run_loop.c` lets the background mode show notifications. `build.sh` makes the app, `background.sh` registers the background process with launchd, and `lyla` wraps both.
+
+On Linux and Windows, `host_other.c` stands in for `menu.m`, `pen.m` and `run_loop.c`: no menu bar, no native text box, and pictures read from `pictures/*.rgba` beside the program. `scripts/pictures.swift` draws those from the SVGs on a Mac; run it again when an SVG in `assets/` changes. `scripts/build-linux.sh` and `scripts/build.ps1` make the app folder, `lyla.ps1` is the Windows `lyla`, and `.github/workflows/build.yml` builds all three systems. `s.system` is "mac", "linux" or "windows", and the few places that differ test it.
 
 ## Build and test
 

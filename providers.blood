@@ -71,7 +71,7 @@ pub fn asking(b: Brain, tools: Vec<str>, schema: str, system: str, prompt: str) 
         cmd.args.push(schema.clone())
         return (move cmd, prompt.clone())
     }
-    let cmd = std.sys.command("/bin/sh")
+    let cmd = std.sys.command("sh")
     cmd.args = ["-c", ASK, "lyla", p.id.clone(), schema.clone(), b.model.clone()]
     let input = "$system\n\n# The question\n\n$prompt"
     if !p.schema { input.push("\n\nAnswer with only one JSON object that matches this JSON Schema, and nothing else:\n$schema\n") }

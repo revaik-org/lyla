@@ -2,7 +2,7 @@
 
 # Lyla
 
-A personal assistant for the Mac, written in [Blood](https://github.com/anomalyco/blood). Lyla, the assistant, lives in it. She remembers you across conversations, plans your day and reminds you, keeps your to-dos, notes and journal, and starts coding agents in T3 Code. She also runs agents of her own, which plan your day, suggest videos, search the web and check your email and calendar, when you ask or on a schedule. You can also reach her from your phone. You talk to her, and she answers in writing.
+A personal assistant for the Mac, Linux and Windows, written in [Blood](https://github.com/anomalyco/blood). Lyla, the assistant, lives in it. She remembers you across conversations, plans your day and reminds you, keeps your to-dos, notes and journal, and starts coding agents in T3 Code. She also runs agents of her own, which plan your day, suggest videos, search the web and check your email and calendar, when you ask or on a schedule. You can also reach her from your phone. You talk to her, and she answers in writing.
 
 ## Run it
 
@@ -14,19 +14,47 @@ A personal assistant for the Mac, written in [Blood](https://github.com/anomalyc
 
 A coding agent can do all of it: point T3 Code, Claude Code or Codex at this folder and ask it to follow `SETUP.md`. `./lyla rollback` goes back to the last build that worked. `AGENTS.md` is for coding agents that change the app.
 
-You need Blood 0.0.25, Xcode (its Swift builds the listening program), and the `claude` command signed in. For reminders you also need an Apple Development certificate, which Xcode makes for free, and you have to allow notifications the first time you open her. `build.sh` writes the location of `claude` and your `CLAUDE_CONFIG_DIR` into the app, so run it again if either changes.
+On a Mac you need Blood 0.0.25, Xcode (its Swift builds the listening program), and the `claude` command signed in. For reminders you also need an Apple Development certificate, which Xcode makes for free, and you have to allow notifications the first time you open her. `build.sh` writes the location of `claude` and your `CLAUDE_CONFIG_DIR` into the app, so run it again if either changes.
+
+### On Linux
+
+You need Blood 0.0.25, clang 19 or newer, Rust, wgpu-native v29 and these libraries. On Ubuntu 24.04:
+
+```sh
+sudo apt install libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev \
+  libfontconfig-dev libfreetype-dev libdbus-1-dev libasound2-dev pkg-config espeak-ng xdg-utils
+wget https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 20 && sudo ln -sf /usr/bin/clang-20 /usr/local/bin/clang
+```
+
+Unzip `wgpu-linux-x86_64-release.zip` (or `aarch64`) from the [wgpu-native v29.0.1.1 release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1), copy its `include/webgpu` to `/usr/local/include/webgpu` and its `lib` files to `/usr/local/lib`, then run `sudo ldconfig`. Then `./lyla doctor`, `./lyla build` and `./lyla run` work as above. The app is the folder `build/lyla`, and `build/lyla/lyla-app` starts it.
+
+### On Windows
+
+You need Blood 0.0.25 (the `windows-x86_64.zip` from its releases), LLVM (`winget install LLVM.LLVM`), Rust, Git for Windows (Lyla runs its agents through its `sh`) and the `claude` command signed in. In PowerShell:
+
+```powershell
+.\lyla.ps1 doctor
+.\lyla.ps1 build
+.\lyla.ps1 run
+```
+
+The app is the folder `build\lyla`, and `lyla.cmd` in it starts it. Each release also has the Linux and Windows folders as zips, built by GitHub Actions.
+
+### What works only on the Mac for now
+
+On Linux and Windows, Lyla listens with TinyASR, and notes and the journal open in your text editor instead of inside the window. There is no menu bar, so the shortcuts use Ctrl. Reminders as system notifications, signing in to a Lyla server, and "Keep working when the window is closed" are Mac only. The icons in the dock are plain characters, because the toolkit has no icon set outside the Mac. Windows is built and tested by GitHub Actions but has not been tried by hand yet.
 
 ## Talk to her
 
 The first time, she interviews you: your name, your work and day, your goals, and where she can help. She files what she learns, suggests an agent or two, and plans your next morning with you.
 
-Click the orb or press Space, and speak. She answers when you stop talking for two seconds, or at once when you click or press Space again. When you spoke, she also reads the answer aloud in the Mac's voice; Settings, General turns that off. Escape cancels and stops her talking. You can also type. The answer opens in Chat as a new conversation. Space listens there too, unless the cursor is in the text box. Allow the microphone the first time.
+Click the orb or press Space, and speak. She answers when you stop talking for two seconds, or at once when you click or press Space again. When you spoke, she also reads the answer aloud: with the Mac's voice, with Windows' own voice, or on Linux with `espeak-ng` if it is installed; Settings, General turns that off. Escape cancels and stops her talking. You can also type. The answer opens in Chat as a new conversation. Space listens there too, unless the cursor is in the text box. Allow the microphone the first time.
 
 [Parakeet](https://github.com/FluidInference/FluidAudio) turns your voice into text on this Mac, so no recording leaves it. The text goes to Claude like a typed message. It understands English and 24 other European languages, and no Indian ones. The model is 600 MB and downloads on the first start if it is not on the Mac yet. The first start after each build also takes up to a minute, while macOS prepares the model.
 
 Or pick TinyASR in Settings, under Hearing. [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) also runs on this computer and keeps no recording, and it works on Windows and Linux too. It listens in one language, which you pick there: English, Malayalam, Hindi, Tamil, Spanish, French, German or Arabic, or any of its 75 languages by putting the code in `settings.json` as `voice_language`. The first time, it downloads about 40 MB for the language into `~/Lyla/models`. Building it needs Rust.
 
-In the menu bar, View opens each page with Command 1 to 5, and Settings (Command comma, or the gear) has your account, the phone, the connections and what Lyla remembers. File has New Chat (Shift Command O), Search Chats (Command K), New Note (Command N), New Agent (Shift Command N) and Talk to Lyla (Command L).
+On Linux and Windows, use Ctrl where the Mac uses Command. In the menu bar, View opens each page with Command 1 to 5, and Settings (Command comma, or the gear) has your account, the phone, the connections and what Lyla remembers. File has New Chat (Shift Command O), Search Chats (Command K), New Note (Command N), New Agent (Shift Command N) and Talk to Lyla (Command L).
 
 ## Chat
 

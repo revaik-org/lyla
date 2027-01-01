@@ -1,0 +1,107 @@
+# Checks and builds Lyla on macOS, Linux and Windows. For a published release it also
+# attaches the Linux and Windows folders as zips, so people can run Lyla without building it.
+name: build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BLOOD: "0.0.25"
+  WGPU: "v29.0.1.1"
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL -o b.tgz "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
+          mkdir -p "$HOME/blood" && tar xzf b.tgz -C "$HOME/blood"
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - name: TinyASR tests
+        run: cargo test --release --manifest-path ears-tiny/Cargo.toml
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the system libraries and clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig-dev libfreetype-dev libdbus-1-dev libasound2-dev pkg-config
+          # Blood's Linux window code uses C23 #embed, which needs clang 19 or newer.
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 20
+          sudo ln -sf /usr/bin/clang-20 /usr/local/bin/clang
+      - name: Install wgpu-native
+        run: |
+          curl -fsSL -o w.zip "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU/wgpu-linux-x86_64-release.zip"
+          mkdir w && unzip -q w.zip -d w
+          sudo mkdir -p /usr/local/include/webgpu
+          sudo cp -r w/include/webgpu/* /usr/local/include/webgpu/
+          sudo cp w/lib/* /usr/local/lib/
+          sudo ldconfig
+      - name: Install Blood
+        run: |
+          curl -fsSL -o b.tgz "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
+          mkdir -p "$HOME/blood" && tar xzf b.tgz -C "$HOME/blood"
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: ./lyla build
+      - name: TinyASR tests
+        run: cargo test --release --manifest-path ears-tiny/Cargo.toml
+      - name: Zip the app
+        run: cd build && zip -qr ../lyla-linux-x86_64.zip lyla
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lyla-linux-x86_64
+          path: lyla-linux-x86_64.zip
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        run: gh release upload "${{ github.event.release.tag_name }}" lyla-linux-x86_64.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD/blood-$env:BLOOD-windows-x86_64.zip" -OutFile b.zip
+          Expand-Archive b.zip -DestinationPath "$env:USERPROFILE\blood"
+          "$env:USERPROFILE\blood\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          # The runner has LLVM here. Blood needs clang.exe and lld-link.exe.
+          "C:\Program Files\LLVM\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - run: blood pkg fetch
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File lyla.ps1 build
+      - name: TinyASR tests
+        run: cargo test --release --manifest-path ears-tiny/Cargo.toml
+      - name: Zip the app
+        shell: pwsh
+        run: Compress-Archive -Path build\lyla -DestinationPath lyla-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lyla-windows-x86_64
+          path: lyla-windows-x86_64.zip
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: pwsh
+        run: gh release upload "${{ github.event.release.tag_name }}" lyla-windows-x86_64.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

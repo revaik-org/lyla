@@ -65,6 +65,20 @@ priv fn card() -> ui.Style {
 
 pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Talk)
+    if s.system != "mac" {
+        // The Mac has these in its menu bar. Blood reads Control here as the Mac's Command.
+        v.key(.Enter, ui.Mods {}, .Send)
+        let ctrl = ui.Mods { cmd: true }
+        let both = ui.Mods { cmd: true, shift: true }
+        for i in 0..5u64 { v.key(.Char { ch: 49 + i.to_u32() }, ctrl, .Show(i)) }
+        v.key(.Char { ch: 44 }, ctrl, .Settings(0))
+        v.key(.Char { ch: 98 }, ctrl, .Rail)
+        v.key(.Char { ch: 107 }, ctrl, .Look)
+        v.key(.Char { ch: 110 }, ctrl, .NewNote)
+        v.key(.Char { ch: 108 }, ctrl, .Talk)
+        v.key(.Char { ch: 111 }, both, .NewChat)
+        v.key(.Char { ch: 110 }, both, .Hire)
+    }
     v.key(.Escape, ui.Mods {}, .Hush)
     let root = v.style(ui.Style { bg: .Some(ink(BG)) })
     let size = ui.Size { w: v.width(), h: v.height() }
@@ -836,7 +850,7 @@ priv fn threads_board(s: State, mut v: ui.View<Msg>, room: f32) {
     v.col("code", ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
         v.text("heading", "T3 Code", big)
         v.describe_heading()
-        if s.looked && !s.has_t3 { v.text("none", "Lyla can start and follow coding agents in T3 Code. Open T3 Code on this Mac, add a project, and come back here.", more) }
+        if s.looked && !s.has_t3 { v.text("none", "Lyla can start and follow coding agents in T3 Code. Open T3 Code on this computer, add a project, and come back here.", more) }
         else if s.looked && all.is_empty() { v.text("none", "Nothing is open. Tell Lyla \"In ${base_name(s.projects[0].folder)}, fix the...\" and she gets it ready for you to start.", more) }
         v.scroll("threads", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
             let title = v.style(strong(15.0))
@@ -971,13 +985,13 @@ priv fn update_note(s: State) -> str {
 priv fn general(s: State, mut v: ui.View<Msg>) {
     let keys = v.style(words(13.0, MUTED))
     group(mut v, "app", "") { mut v =>
-        if !s.app.is_empty() {
+        if !s.app.is_empty() && s.system == "mac" {
             setting(mut v, "stay", true, "Keep working when the window is closed", if s.staying { "One moment" } else { "Reminders, agents and your phone keep going, from login on. Lyla then takes about three seconds longer to open." }) { mut v =>
                 toggle(mut v, "Keep working when the window is closed", s.stays != s.staying, .Stay)
             }
         }
-        setting(mut v, "voice", s.app.is_empty(), "Voice", "Parakeet turns your voice into text on this Mac, so no recording leaves it.") { mut v => standing(mut v, s.awake, if s.awake { "Ready" } else { "Not ready yet" }) }
-        setting(mut v, "speak", false, "Answer out loud", "When you talk to Lyla, she reads her answer aloud in the Mac's voice. Escape stops her.") { mut v => toggle(mut v, "Answer out loud", s.settings.speak, .Speak) }
+        setting(mut v, "voice", s.app.is_empty(), "Voice", "${if tiny_ears(s) { "TinyASR" } else { "Parakeet" }} turns your voice into text on this computer, so no recording leaves it.") { mut v => standing(mut v, s.awake, if s.awake { "Ready" } else { "Not ready yet" }) }
+        setting(mut v, "speak", false, "Answer out loud", if s.system == "linux" { "When you talk to Lyla, she reads her answer aloud with espeak-ng, if it is installed. Escape stops her." } else { "When you talk to Lyla, she reads her answer aloud in the computer's own voice. Escape stops her." }) { mut v => toggle(mut v, "Answer out loud", s.settings.speak, .Speak) }
         setting(mut v, "update", false, "Updates", update_note(s)) { mut v =>
             if s.updated { button(mut v, "restart", "Restart", true, .Restart) }
             else if !s.source.is_empty() {
@@ -985,7 +999,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
                 button(mut v, "update", if s.updating { "Updating" } else if fresh { "Update to ${s.newest}" } else { "Update now" }, fresh && !s.updating, .Update)
             }
         }
-        setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this Mac, in files you can read.") { mut v => button(mut v, "show", "Show in Finder", false, .Reveal) }
+        setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this computer, in files you can read.") { mut v => button(mut v, "show", if s.system == "mac" { "Show in Finder" } else { "Show the folder" }, false, .Reveal) }
     }
     group(mut v, "hearing", "Hearing") { mut v =>
         let tiny = tiny_ears(s)
@@ -998,15 +1012,16 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
             } else { v.text("name", "TinyASR", keys) }
         }
         if tiny {
-            setting(mut v, "language", false, "Language", "TinyASR listens in one language. For another, put its code in settings.json as voice_language.") { mut v =>
-                v.row("pick", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                    for i in 0..VOICE_LANGUAGES.len() { choice(mut v, i, VOICE_LANGUAGES[i].1, s.settings.voice_language == VOICE_LANGUAGES[i].0, .VoiceLanguage(VOICE_LANGUAGES[i].0)) }
-                }
+            setting(mut v, "language", false, "Language", "TinyASR listens in one language. For another, put its code in settings.json as voice_language.") { mut _v => }
+            // Eight choices need the whole width, so they go under the words.
+            v.row("languages", ui.Box { gap: 4.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 12.0 } }) { mut v =>
+                for i in 0..VOICE_LANGUAGES.len() { choice(mut v, i, VOICE_LANGUAGES[i].1, s.settings.voice_language == VOICE_LANGUAGES[i].0, .VoiceLanguage(VOICE_LANGUAGES[i].0)) }
             }
         }
     }
     group(mut v, "keys", "Keyboard") { mut v =>
-        let all = [("Talk, or send what you said", "Space"), ("Cancel", "Esc"), ("Talk to Lyla while you type", "⌘L"), ("Open a page", "⌘1 to ⌘5"), ("New agent", "⌘N"), ("Settings", "⌘,")]
+        let k = if s.system == "mac" { "⌘" } else { "Ctrl+" }
+        let all = [("Talk, or send what you said", "Space"), ("Cancel", "Esc"), ("Talk to Lyla while you type", "${k}L"), ("Open a page", "${k}1 to ${k}5"), ("New note", "${k}N"), ("Settings", "${k},")]
         for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v => setting(mut v, "key", i == 0, all[i].0, "") { mut v => v.text("keys", all[i].1, keys) } } }
     }
 }
@@ -1025,7 +1040,7 @@ priv fn account(s: State, mut v: ui.View<Msg>) {
     group(mut v, "phone", "Phone") { mut v =>
         setting(mut v, "answer", true, "Answer my phone", phone_line(s)) { mut v => toggle(mut v, "Answer my phone", s.settings.phone, .Phone) }
         if s.settings.phone && s.has_t3 {
-            setting(mut v, "starts", false, "Let my phone start T3 work", "Whoever is signed in to your server could then run agents on this Mac.") { mut v => toggle(mut v, "Let my phone start T3 work", s.settings.phone_starts, .PhoneStarts) }
+            setting(mut v, "starts", false, "Let my phone start T3 work", "Whoever is signed in to your server could then run agents on this computer.") { mut v => toggle(mut v, "Let my phone start T3 work", s.settings.phone_starts, .PhoneStarts) }
         }
     }
 }
@@ -1042,7 +1057,7 @@ priv fn models(s: State, mut v: ui.View<Msg>) {
     pick_brain(mut v, "chat", "Chat and Talk", s.settings.chat, true)
     pick_brain(mut v, "agents", "Agents that look at what Lyla keeps", s.settings.agents, false)
     let muted = v.style(words(13.0, MUTED))
-    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source. Each program needs its own command line tool, installed and signed in on this Mac. ./lyla doctor lists them.", .Fill, .Hug, muted)
+    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source. Each program needs its own command line tool, installed and signed in on this computer. ./lyla doctor lists them.", .Fill, .Hug, muted)
 }
 
 priv fn pick_brain(mut v: ui.View<Msg>, key: str, heading: str, b: Brain, chat: bool) {
