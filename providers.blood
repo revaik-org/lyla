@@ -31,7 +31,7 @@ pub struct Provider {
 pub fn providers() -> Vec<Provider> {
     // shortcut: models without slugs in T3 Code's catalogue offer only the program's default, add theirs when known.
     [
-        Provider { id: "claude", name: "Claude", models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5"], schema: true, quiet: true }
+        Provider { id: "claude", name: "Claude", models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"], schema: true, quiet: true }
         Provider { id: "codex", name: "Codex", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"], schema: true, quiet: true }
         Provider { id: "gemini", name: "Gemini CLI", models: [], schema: false, quiet: false }
         Provider { id: "cursor", name: "Cursor", models: [], schema: false, quiet: false }
