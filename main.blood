@@ -1,0 +1,431 @@
+/// The window loop. `on` and `draw` stay pure: files and the model are handled between frames.
+namespace lyla
+
+pub fn home() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("LYLA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? ".", "Lyla")
+}
+
+/// Moves the clock on, and brings in the new day's plan after midnight.
+pub fn tell_time(mut s: State) needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let now = std.time.local(std.sys.Clock.wall())?
+    let clock = std.time.format_time(now.time)
+    s.time = clock[0..5].clone()
+    s.zone = std.sys.Clock.zone_offset(std.sys.Clock.wall())?
+    s.clock = clock[0..8].clone()
+    let day = std.time.format_date(now.date)
+    s.heading = long_day(day)
+    if day != s.today {
+        save(mut s)?
+        s.plan = load_plan(s.dir, day)?
+        s.today = move day
+    }
+}
+
+pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let now = std.time.local(std.sys.Clock.wall())?
+    let s = load(home(), std.time.format_date(now.date))?
+    tell_time(mut s)?
+    s.mac = std.sys.Env.var_non_empty("LYLA_MAC") ?? "Mac"
+    // The one in the background always works in the usual folder, so a test cannot switch it.
+    s.app = if std.sys.Env.var_non_empty("LYLA_HOME") is .Some(_) { "" } else { std.sys.Env.var_non_empty("LYLA_APP") ?? "" }
+    s.stays = stays(s.app)
+    s
+}
+
+/// Only one Lyla may hold the conversation. The window takes this lock and keeps it, and the
+/// background process stands back while someone has it. Two of them would undo each other's changes.
+pub fn claim(dir: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let lock = std.sys.Fs.try_lock_path(std.path.join(dir, "window.lock"))?
+    // It looks at the lock at least every two seconds, and has to put its work down first.
+    if held(dir, "chores.lock") { std.time.sleep(std.time.millis(2500)) }
+    lock
+}
+
+pub fn let_go(move lock: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move lock { .Some(l) => std.sys.Fs.Lock.release(move l), .None => {} }
+}
+
+/// Whether another Lyla has this lock.
+priv fn held(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    match move try std.sys.Fs.try_lock_path(std.path.join(dir, name)) {
+        .Ok(l) => { let free = l is .Some(_); let_go(move l); !free }
+        .Err(_) => true
+    }
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let size = ui.app.Size { w: 1280.0, h: 820.0 }
+    sh.window_with(ui.app.MAIN, "Lyla", ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(ui.app.Size { w: 1000.0, h: 720.0 }) } })
+    if s.hearing != .Off { sh.every("hear", std.time.millis(33), .Tick) }
+    if s.busy || s.ask { sh.every("tick", std.time.millis(120), .Tick) }
+    if !s.closed.is_empty() || (s.sheet is .Some(x) && x.dirty) { sh.every("write", std.time.millis(400), .Tick) }
+    if s.staying { sh.every("stay", std.time.millis(120), .Tick) }
+    if s.pa_busy { sh.every("pa", std.time.millis(120), .Tick) }
+    if !s.copied.is_empty() { sh.every("copied", std.time.millis(500), .Tick) }
+    if s.menu >= 0 { sh.fd(s.menu, .Tick) }
+    sh.every("chores", std.time.seconds(5), .Tick)
+}
+
+/// Files an answer that came in, saves what changed, and starts a question that is waiting.
+pub fn act(mut s: State, answer: Option<Result<Answer, str>>) -> Option<Thought> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    tell_time(mut s)?
+    let far = from_phone(s)
+    match answer {
+        .Some(.Ok(a)) => {
+            if s.spoke && s.settings.speak && !far { s.to_say = .Some(aloud(a.reply)) }
+            accept(mut s, a)?
+            // Talk has no room for the answer. One for the phone changes nothing here.
+            if s.tab == 0 && !far { s.tab = CHAT; s.here = s.asking.clone() }
+            s.scroll = s.tab == CHAT && s.here == s.asking
+        }
+        .Some(.Err(why)) => s.error = why.clone()
+        .None => save(mut s)?
+    }
+    if !s.ask || s.busy { return .None }
+    s.ask = false
+    let t = think(s)?
+    s.busy = true
+    .Some(move t)
+}
+
+/// `act`, with a problem shown in the window instead of ending the app.
+priv fn attempt(mut s: State, answer: Option<Result<Answer, str>>) -> Option<Thought> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try { act(mut s, answer)? } catch {
+        std.sys.IoError { path, kind } => {
+            s.error = if path == "claude" { "I need Claude Code to think. Install it from claude.com/claude-code, sign in, and open me again." } else { "$path: ${kind.message()}" }
+            .None
+        }
+        std.Malformed { .. } => { s.error = "One of the files in ${s.dir} is not readable text."; .None }
+        std.json.Bad { .. } => { s.error = "One of the plans in ${s.dir}/plans is not valid JSON."; .None }
+    }
+}
+
+priv fn step(mut s: State, move going: Option<Thought>) -> Option<Thought> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if s.stop {
+        s.stop = false
+        s.busy = false
+        s.ask = false
+        drop_thought(move going)
+        reply(mut s, "You stopped this answer.")
+        return attempt(mut s, .None)
+    }
+    match move going {
+        .None => attempt(mut s, .None)
+        .Some(t) => match check(move t) {
+            .Thinking { thought } => {
+                drop_thought(attempt(mut s, .None))
+                .Some(move thought)
+            }
+            .Done { out, err } => {
+                s.busy = false
+                attempt(mut s, .Some(read_answer(out, err)))
+            }
+        }
+    }
+}
+
+/// Gives the window its serif and its pictures. 
+priv fn dress(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost, Menus } {
+    let art: Option<Art> = .None
+    let given: Vec<Vec<u8>> = []
+    for name in ["", FACE_FILES[0], FACE_FILES[1], FACE_FILES[2], FACE_FILES[3], FACE_FILES[4]] {
+        let one = std.Vec.zeroed_u8(LOGO * LOGO * 4)
+        Menus.picture(std.bytes.of_str(name), mut one, LOGO)
+        given.push(move one)
+    }
+    let _ = r.with_window(ui.app.MAIN) { mut w => art = .Some(paint_art(mut w, given)) }
+    s.art = art
+    r.invalidate_all()
+}
+
+/// Scrolls the thread to its newest message: the next layout pulls it back to the end. A conversation with an
+/// agent stops where its last report starts. False when that is not laid out yet.
+// shortcut: Blood 0.0.25 has no command for this, so it reaches into the runner's scene, replace it when `ui.Cmds` can scroll.
+priv fn show_end(s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    let now = r.now_ns()
+    let agent = if talking_to(s) is .Some(i) { s.agents[i].name.clone() } else { "" }
+    let thread = if agent.is_empty() { thread_id(s.here) } else { talk_id(agent) }
+    let down = 1_000_000.0f32
+    let there = true
+    match move r.take_slot(0) {
+        .Some(w) => {
+            if s.talks.find({ t => t.name == agent }) is .Some(t) && !t.lines.is_empty() {
+                let last = w.session.scene.rect_of(thread.child("center").child("lane").index(t.lines.len() - 1))
+                if last is .Some(l) && w.session.scene.rect_of(thread) is .Some(box) { down = l.y - box.y } else { there = false }
+            }
+            if there { let _ = w.session.scene.eph.scroll_by(thread, down, 1_000_000.0, now) }
+            r.restore_slot(0, move w)
+        }
+        .None => {}
+    }
+    r.invalidate_all()
+    there
+}
+
+/// Runs the macOS event loop, which delivers notifications when there is no window to run it.
+pub extern service RunLoop { fn turn(seconds: f64) = "lyla_run_loop" }
+
+/// The large text box, in `pen.m`.
+pub extern service Pen {
+    fn place(x: f64, y: f64, w: f64, h: f64, sheet: i32) = "lyla_pen_place"
+    fn hide() = "lyla_pen_hide"
+    fn write(text: [u8], hint: [u8]) = "lyla_pen_write"
+    fn focus() = "lyla_pen_focus"
+    fn leave() = "lyla_pen_leave"
+    fn mark(mark: i32) = "lyla_pen_mark"
+    fn changed() -> i64 = "lyla_pen_changed"
+    fn read(mut into: [u8]) = "lyla_pen_read"
+    fn sent() -> i32 = "lyla_pen_sent"
+    fn height() -> f64 = "lyla_pen_height"
+}
+
+/// Which text the box shows: the number of a sheet, or 0 for the message. `None` before the first.
+priv struct Shown { key: Option<u64> = .None, text: str = "", tab: u64 = 0 }
+
+/// How many frames the text box waits for a page that keeps moving.
+priv const LATE: u64 = 4
+
+/// Whether the page changed since it was last drawn.
+priv fn late(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    match move r.take_slot(0) {
+        .Some(w) => { let out = w.session.scene.wants_frame_now(); r.restore_slot(0, move w); out }
+        .None => false
+    }
+}
+
+/// Takes in what was typed, and once the page is `drawn` puts the box where it has room for it. True when the page has to follow.
+priv fn pen(mut s: State, mut shown: Shown, mut r: ui.app.Runner<ui.app.Main, Msg>, drawn: bool) -> bool needs { Pen } {
+    let again = false
+    let cmds = ui.Cmds.new<Msg>()
+    let sheet = s.sheet is .Some(x) && x.tab == s.tab
+    let key = if s.sheet is .Some(x) && sheet { x.nth } else { 0 }
+    let long = Pen.changed()
+    if long >= 0 {
+        let bytes = std.Vec.zeroed_u8(long.to_u64())
+        Pen.read(mut bytes)
+        shown.text = std.text.from_utf8_lossy(bytes)
+        if shown.key == .Some(key) { on(mut s, if sheet { .Body(shown.text.clone()) } else { .Draft(shown.text.clone()) }, mut cmds) }
+        // Typed just before the sheet was closed.
+        else { for x in mut s.closed { if shown.key == .Some(x.nth) { x.text = shown.text.clone(); x.dirty = true } } }
+        again = true
+    }
+    if Pen.sent() != 0 && !sheet { on(mut s, .Send, mut cmds); again = true }
+    if again || !drawn { return again }
+
+    let place: Option<ui.Rect> = .None
+    match move r.take_slot(0) {
+        .Some(w) => {
+            for id in pen_ids() { if place is .None { place = w.session.scene.rect_of(id) } }
+            r.restore_slot(0, move w)
+        }
+        .None => {}
+    }
+    let .Some(at) = place else { Pen.hide(); return false }
+    Pen.place(at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64(), if sheet { 1 } else { 0 })
+    let text = if s.sheet is .Some(x) && sheet { x.text.clone() } else { s.draft.clone() }
+    if shown.key != .Some(key) || shown.text != text || s.hint != pen_hint(s) {
+        s.hint = pen_hint(s)
+        Pen.write(std.bytes.of_str(text), std.bytes.of_str(s.hint))
+        shown.key = .Some(key)
+        shown.text = move text
+    }
+    if s.mark is .Some(i) { s.mark = .None; Pen.mark(i.to_i32()); again = true }
+    // On a page that was just opened Space starts to listen, so the caret is not in the box.
+    if s.focus { s.focus = false; Pen.focus() } else if shown.tab != s.tab { Pen.leave() }
+    shown.tab = s.tab
+    let tall = Pen.height().to_f32()
+    if tall != s.tall { s.tall = tall; if !sheet { again = true } }
+    again
+}
+
+/// The menu bar's own items and the app's pictures, in `menu.m`.
+pub extern service Menus {
+    fn open() -> i32 = "lyla_menu_open"
+    fn take() -> i32 = "lyla_menu_take"
+    fn picture(name: [u8], mut rgba: [u8], side: u64) = "lyla_picture"
+}
+
+/// Does what was clicked in the menu bar. True when something was.
+priv fn menus(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { Menus, ui.WindowHost } {
+    if s.menu < 0 { s.menu = Menus.open(); return false }
+    let any = false
+    loop {
+        let item = Menus.take()
+        if item < 0 { return any }
+        if chosen(s, item) is .Some(msg) { let _ = r.send(mut s, ui.app.MAIN, move msg, on) }
+        any = true
+    }
+}
+
+/// Lyla without a window: the conversation, PA, the phone and T3 Code.
+priv struct Quiet { s: State, going: Option<Thought>, sync: Sync, phone: Phone, work: Work }
+
+priv fn Quiet.stop(move q: Quiet) needs { std.sys.Process } {
+    let Quiet { going, sync, phone, work, .. } = move q
+    drop_thought(move going)
+    Sync.stop(move sync)
+    Phone.stop(move phone)
+    Work.stop(move work)
+}
+
+priv fn wake() -> Option<Quiet> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, ui.desktop.CredentialHost } {
+    let opened: Option<State> = try open()
+    match move opened {
+        .Some(s) => { let y = Sync.new(mut s); .Some(Quiet { s: move s, going: .None, sync: move y, phone: Phone.new(), work: Work.new() }) }
+        .None => { std.sys.Stdio.eprintln("lyla: I could not read the files in ${home()}"); .None }
+    }
+}
+
+/// `PA --background`: everything but the window, until launchd stops it. While the window is
+/// open it only does the chores.
+priv fn background() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, ui.desktop.Host, ui.desktop.CredentialHost, RunLoop } {
+    let dir = home()
+    let chores = Chores.new(dir)
+    let quiet: Option<Quiet> = .None
+    let said = ""
+    let trouble = ""
+    let next = 0u64
+    while true {
+        let wait: f64 = 2.0
+        if std.sys.Clock.now() >= next {
+            next = std.sys.Clock.now() + 5_000_000_000
+            let problem = tend(mut chores)
+            if problem != said && !problem.is_empty() { std.sys.Stdio.eprintln("lyla: $problem") }
+            said = move problem
+        }
+        let open_now = held(dir, "window.lock")
+        quiet = match move quiet {
+            .Some(q) => if open_now { Quiet.stop(move q); .None } else { .Some(move q) }
+            .None => if open_now { .None } else { wake() }
+        }
+        if quiet is .None && !open_now { wait = 60.0 }
+        quiet = match move quiet {
+            .None => .None
+            .Some(q) => {
+                let filed: Option<()> = try collect(mut q.s)
+                let fresh: Option<()> = try refresh(mut q.s)
+                if filed is .None || fresh is .None { std.sys.Stdio.eprintln("lyla: I could not read the notes, journal or agents in $dir") }
+                let next_step = step(mut q.s, std.mem.replace(mut q.going, .None))
+                drop_thought(std.mem.replace(mut q.going, move next_step))
+                pair(mut q.sync, mut q.s)
+                phone(mut q.phone, q.sync, mut q.s)
+                work(mut q.work, mut q.s)
+                // Nobody sees the window's error line here, so it goes to the log.
+                if q.s.error != trouble && !q.s.error.is_empty() { std.sys.Stdio.eprintln("lyla: ${q.s.error}") }
+                trouble = q.s.error.clone()
+                if q.s.busy || q.s.ask || q.phone.going is .Some(_) || q.work.going is .Some(_) || q.sync.going is .Some(_) { wait = 0.25 }
+                .Some(move q)
+            }
+        }
+        RunLoop.turn(wait)
+    }
+    Chores.stop(move chores)
+    match move quiet { .Some(q) => Quiet.stop(move q), .None => {} }
+    0
+}
+
+/// Between frames: opens a clicked link, does the chores and shows what they brought.
+/// True when it looked at the files again.
+priv fn errands(mut s: State, mut chores: Chores) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
+    if !s.link.is_empty() {
+        let url = std.mem.take(mut s.link)
+        if (try ui.desktop.open_url(url)) is .Err(_) { s.error = "I could not open $url" }
+    }
+    if s.reveal {
+        s.reveal = false
+        if (try ui.desktop.reveal_file(s.dir)) is .Err(_) { s.error = "I could not show ${s.dir}" }
+    }
+    // While someone types, once a second is enough.
+    let now = std.sys.Clock.now()
+    if !s.closed.is_empty() || ((s.sheet is .Some(x) && x.dirty) && now >= s.next_write) {
+        s.next_write = now + 1_000_000_000
+        let wrote: Option<()> = try write_sheets(mut s)
+        if wrote is .None { s.error = "I could not save what you wrote in ${s.dir}. It is still here, and I will try again." }
+    }
+    if now < s.next_chores { return false }
+    s.next_chores = now + 5_000_000_000
+    let problem = tend(mut chores)
+    if !problem.is_empty() { s.error = move problem }
+    let filed: Option<()> = try collect(mut s)
+    let fresh: Option<()> = try refresh(mut s)
+    if filed is .None || fresh is .None { s.error = "I could not read the notes, journal or agents in ${s.dir}." }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, RunLoop, Menus, Pen } {
+        if std.os.args().contains("--background") { return background() }
+        let mine = match move try claim(home()) { .Ok(l) => move l, .Err(_) => Option<std.sys.Fs.Lock>.None }
+        defer let_go(move mine)
+        let s = try { open()? } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("lyla: $path: ${kind.message()}"); return 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("lyla: a file in ${home()} is not text"); return 1 }
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("lyla: a list in ${home()} is not valid JSON"); return 1 }
+        }
+        // The first notification makes macOS ask for permission, so it comes while the owner is here to answer.
+        if (try std.sys.Fs.exists(std.path.join(s.dir, "alerted"))) == .Ok(false) {
+            if (try tell("Hi, I'm Lyla", "This is where I will remind you.")) is .Err(_) { s.error = "I could not show a notification, so reminders will not reach you." }
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.font(SERIF, "/System/Library/Fonts/NewYork.ttf")
+        r.font(SLANT, "HelveticaNeue-Italic") // the file of the system italic opens at its thinnest
+        let going: Option<Thought> = .None
+        let staying: Option<Thought> = .None
+        let voice: Option<Thought> = .None
+        // Loads Parakeet now, so the first word is not lost. A failure shows when the owner talks.
+        let ears: Option<Ears> = try open_ears()
+        let chores = Chores.new(s.dir)
+        let sync = Sync.new(mut s)
+        let line = Phone.new()
+        let hands = Work.new()
+        let copied_at = 0u64
+        let shown = Shown {}
+        let wakes = 0u64
+        let tries = 0u64
+        while r.next(mut s, shell, draw, on) {
+            if s.art is .None { dress(mut s, mut r) }
+            if menus(mut s, mut r) { r.invalidate_all() }
+            let drawn = !late(mut r) || wakes == LATE
+            if pen(mut s, mut shown, mut r, drawn) { r.invalidate_all() }
+            let before = (s.busy, s.time.clone(), s.error.clone(), s.pa_says.clone(), s.pa_busy, s.phone_says.clone(), open_threads(s), s.looked, s.awake, s.staying)
+            let live = s.hearing != .Off || s.busy
+            ears = hear(mut s, move ears)
+            voice = speak(mut s, move voice)
+            going = step(mut s, move going)
+            staying = stay(mut s, move staying)
+            if errands(mut s, mut chores) { r.invalidate_all() }
+            pair(mut sync, mut s)
+            phone(mut line, sync, mut s)
+            work(mut hands, mut s)
+            if live || s.busy != before.0 || s.time != before.1 || s.error != before.2 || s.pa_says != before.3 || s.pa_busy != before.4 || s.phone_says != before.5 || open_threads(s) != before.6 || s.looked != before.7 || s.awake != before.8 || s.staying != before.9 { r.invalidate_all() }
+            if !s.copy.is_empty() {
+                let text = std.mem.take(mut s.copy)
+                let _ = r.with_window(ui.app.MAIN) { mut w => if !w.clipboard_write(text) { s.copied = ""; s.error = "I could not copy that." } }
+                copied_at = std.sys.Clock.now()
+            }
+            if !s.copied.is_empty() && std.sys.Clock.now() > copied_at + 1_500_000_000 { s.copied = ""; r.invalidate_all() }
+            if s.scroll {
+                // A page without a conversation never has one to show.
+                tries += 1
+                if show_end(s, mut r) || tries > 5 { s.scroll = false; tries = 0 }
+            }
+            // The large text box follows the page, so the loop comes back at once when the page has to be drawn again.
+            wakes = if late(mut r) && wakes < LATE { wakes + 1 } else { 0 }
+            if wakes > 0 { r.wake_now() }
+        }
+        if s.sheet is .Some(x) { s.closed.push(x.clone()); s.sheet = .None }
+        let wrote: Option<()> = try write_sheets(mut s)
+        if wrote is .None { std.sys.Stdio.eprintln("lyla: I could not save what was typed last") }
+        drop_thought(move going)
+        drop_thought(move staying)
+        drop_thought(move voice)
+        drop_ears(move ears)
+        Sync.stop(move sync)
+        Phone.stop(move line)
+        Work.stop(move hands)
+        Chores.stop(move chores)
+        0
+    }
+}

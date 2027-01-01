@@ -1,0 +1,116 @@
+#!/bin/sh
+# lyla: the control command for working on the app. See docs/open-source-plan.md, "Setup and control scripts".
+# The app is still build/Lyla.app and the data folder is still ~/Lyla. Only the command has the new name.
+set -eu
+cd "$(dirname "$0")"
+app=build/Lyla.app
+good=build/last-good/Lyla.app
+
+fail() { echo "lyla: $*" >&2; exit 1; }
+
+usage() {
+    cat <<'USAGE'
+usage: ./lyla <command>
+
+  build              check, lint, test and build; keeps a copy of a build that worked
+  run                open build/Lyla.app, or the last good build if it is missing
+  rollback           put the last good build back in build/Lyla.app
+  doctor             check the toolchain and the agent commands
+  test               run blood test
+  desk new <name>    how to make a desk (Lyla makes them)
+  update             pull the newest code, build, and roll back if the build fails
+  logs               show the newest log lines
+  background on|off  keep Lyla working while the window is closed
+  help               show this
+USAGE
+}
+
+build() {
+    echo "lyla: blood check"; blood check || fail "blood check failed"
+    echo "lyla: blood lint"; blood lint || fail "blood lint failed"
+    echo "lyla: blood test"; blood test || fail "blood test failed"
+    echo "lyla: ./build.sh"; ./build.sh || fail "./build.sh failed"
+    rm -rf "$good"
+    mkdir -p build/last-good
+    # ditto keeps the code signature intact, which cp -R does not promise.
+    ditto "$app" "$good"
+    echo "lyla: built $app and kept a copy in $good"
+}
+
+rollback() {
+    [ -d "$good" ] || fail "there is no last good build in $good"
+    rm -rf "$app"
+    ditto "$good" "$app"
+    echo "lyla: build/Lyla.app is the last good build again"
+}
+
+# One line per check. $1 is the name, $2 the command to test, $3 how to fix it.
+check() {
+    if command -v "$2" >/dev/null 2>&1; then echo "ok       $1"; else echo "missing  $1: $3"; return 1; fi
+}
+
+doctor() {
+    broken=0
+    want=$(sed -n 's/^ *toolchain: "\(.*\)"/\1/p' package.blood)
+    if command -v blood >/dev/null 2>&1; then
+        have=$(blood --version 2>/dev/null | awk '{ print $2 }')
+        if [ "$have" = "$want" ]; then echo "ok       blood $have"
+        else echo "wrong    blood $have: this code needs $want, from https://github.com/anomalyco/blood"; fi
+    else
+        echo "missing  blood: install $want from https://github.com/anomalyco/blood"; broken=1
+    fi
+    if xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then echo "ok       swift ($(xcode-select -p))"
+    else echo "missing  swift: run xcode-select --install, or install Xcode"; broken=1; fi
+    check claude claude "install Claude Code from https://claude.com/claude-code and sign in" || true
+    check codex codex "optional, install from https://github.com/openai/codex" || true
+    check gemini gemini "optional, install the Gemini CLI" || true
+    check cursor-agent cursor-agent "optional, install the Cursor CLI" || true
+    check opencode opencode "optional, install from https://opencode.ai" || true
+    if [ -x "$HOME/.t3/bin/t3" ]; then echo "ok       t3 ($HOME/.t3/bin/t3)"
+    else check t3 t3 "optional, install T3 Code from https://t3.codes for coding agents" || true; fi
+    return $broken
+}
+
+logs() {
+    # build.sh and background.sh send the background process's errors here.
+    found=
+    if [ -f "$HOME/Library/Logs/Lyla.log" ]; then
+        found=1; echo "== $HOME/Library/Logs/Lyla.log"; tail -n 40 "$HOME/Library/Logs/Lyla.log"
+    fi
+    if [ -d "$HOME/Lyla/logs" ]; then
+        for f in $(ls -t "$HOME/Lyla/logs" | head -n 3); do
+            found=1; echo "== $HOME/Lyla/logs/$f"; tail -n 40 "$HOME/Lyla/logs/$f"
+        done
+    fi
+    [ -n "$found" ] || echo "lyla: no logs yet. The background process writes to $HOME/Library/Logs/Lyla.log once ./lyla background on has run."
+}
+
+case "${1:-help}" in
+build) build ;;
+run)
+    if [ -d "$app" ]; then open "$app"
+    elif [ -d "$good" ]; then echo "lyla: $app is missing, opening $good"; open "$good"
+    else fail "there is no build yet, run ./lyla build"; fi
+    ;;
+rollback) rollback ;;
+doctor) doctor || exit 1 ;;
+test) blood test ;;
+desk)
+    # Desks are data, not code, so Lyla makes them from a sentence.
+    echo "Ask Lyla, for example: \"Make me a gym desk with the columns This week and Done.\""
+    exit 0
+    ;;
+update)
+    git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || fail "this is not a git checkout with an upstream branch"
+    git pull --ff-only || fail "git pull --ff-only failed"
+    if ! (build); then
+        echo "lyla: the build failed, rolling back" >&2
+        rollback
+        exit 1
+    fi
+    ;;
+logs) logs ;;
+background) shift; exec ./background.sh "$@" ;;
+help|-h|--help) usage ;;
+*) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,954 @@
+namespace lyla
+
+/// The conversation Lyla answered last.
+priv fn said(s: State) -> Vec<Line> { lines_of(s, s.asking) }
+
+priv fn at(day: str) -> State { State { dir: "/l", today: day.clone(), time: "09:30", heading: "Monday" } }
+
+priv fn answer(reply: str) -> Answer {
+    Answer { reply: reply.clone(), remember: [], forget: [], journal: "", plan_day: "", plan: [] }
+}
+
+test "the thread, memory, journal and plan survive a restart" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        assert s.chats.is_empty() && s.memory.is_empty() && s.character.starts_with("You are Lyla")
+        s.time = "09:30"
+        say(mut s, "  I shot a reel today ")
+        save(mut s)?
+        accept(mut s, Answer {
+            reply: "Nice."
+            remember: ["Posts one video a week", "Posts one video a week"]
+            forget: []
+            journal: "I shot a reel."
+            plan_day: "2026-12-28"
+            plan: [Task { time: "10:00", task: "Edit the reel", done: false }]
+            title: "A reel"
+        })?
+        save(mut s)?
+
+        let again = load("/l", "2026-12-28")?
+        assert again.chats.len() == 1 && again.chats[0].title == "A reel" && again.chats == s.chats
+        let lines = again.chats[0].lines
+        assert lines.len() == 2 && lines[0].text == "I shot a reel today" && lines[1].who == "lyla"
+        assert again.memory == ["Posts one video a week"]
+        assert again.plan.len() == 1 && again.plan[0].task == "Edit the reel"
+        let told = brief(again)?
+        assert told.contains("- Posts one video a week") && told.contains("- [ ] 10:00 Edit the reel")
+        assert told.contains("I shot a reel.\n") && told.contains("Them: I shot a reel today")
+    }
+}
+
+test "forgetting removes exactly the named fact" {
+    let memory: Vec<str> = ["Likes tea", "Likes tea at 4"]
+    assert revise(mut memory, ["- Lives in Kochi\nIndia"], ["Likes tea"])
+    assert memory == ["Likes tea at 4", "Lives in Kochi India"]
+    assert !revise(mut memory, ["Likes tea at 4", " "], ["Never known"])
+}
+
+test "a plan for another day leaves today's alone, and a bad day writes nothing" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.plan = [Task { time: "", task: "Today's", done: true }]
+        let a = answer("ok")
+        a.plan = [Task { time: "", task: "Tomorrow's", done: false }]
+        a.plan_day = "2026-12-29"
+        accept(mut s, a)?
+        assert s.plan[0].task == "Today's" && load_plan("/l", "2026-12-29")?[0].task == "Tomorrow's"
+        for bad in ["../../x", "2026-13-40", "2026-1-1/.."] {
+            a.plan_day = bad.clone()
+            accept(mut s, a)?
+        }
+        assert std.sys.Fs.list("/l/plans")?.len() == 1
+    }
+}
+
+test "a crash loses neither the thread nor the unanswered question" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        say(mut s, "hello")
+        save(mut s)?
+        let text = std.sys.Fs.read_text(chat_path("/l", s.here))?
+        std.sys.write_text(chat_path("/l", s.here), "$text{\"who\":\"me")?
+        let again = load("/l", "2026-12-28")?
+        assert said(again).len() == 1 && again.ask && again.asking == s.here
+    }
+}
+
+test "an answer opens the chat from Talk, and leaves other pages alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Process.Test } {
+        for tab in [0u64, NOTES, CHAT] {
+            let s = load("/l", std.time.format_date(std.time.local(std.sys.Clock.wall())?.date))?
+            s.tab = tab
+            drop_thought(act(mut s, .Some(.Ok(answer("Hi"))))?)
+            assert s.tab == (if tab == 0 { CHAT } else { tab }) && s.scroll == (tab != NOTES)
+        }
+    }
+}
+
+test "Claude's answer and its failures are read" {
+    let good = read_answer("{\"is_error\":false,\"result\":\"x\",\"structured_output\":{\"reply\":\"Hi\",\"remember\":[],\"forget\":[],\"journal\":\"\",\"plan_day\":\"\",\"plan\":[]}}", "")
+    assert good is .Ok(a) && a.reply == "Hi"
+    assert read_answer("{\"is_error\":true,\"result\":\"Please run /login\"}", "") == .Err("Please run /login")
+    assert read_answer("", "command not found\n") == .Err("command not found")
+}
+
+priv fn paint(s: State, mut v: ui.View<Msg>) { draw(ui.app.MAIN, s, mut v) }
+priv fn update(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { on(mut s, move m, mut c); move c }
+
+test "typing, Space, ticking and links work where the pages put them" {
+    let s = at("2026-12-28")
+    s.plan = [Task { time: "10:00", task: "Edit", done: false }]
+    s.agents = starters()
+    s.draft = "hello"
+    let w = ui.Scene.open<Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    // The text box itself is the Mac's own, and stands where the page leaves room for it.
+    assert w.rect_of(pen_ids()[0]) is .Some(_)
+    press(mut s, .Send)
+    press(mut s, .Send)
+    assert said(s).len() == 1 && said(s)[0].text == "hello" && s.ask && s.draft.is_empty() && s.tab == CHAT
+
+    let page = ui.key("root").child("page")
+    s.ask = false
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    assert w.rect_of(pen_ids()[1]) is .Some(_)
+    w.input_with(mut s, .Activate { id: page.child("Chat").child("rail").child("dock").child("Agents") }, paint, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut s, .Activate { id: page.child("Agents").child("sides").child("open").child("board").child("today").index(0).child("task").child("item").index(0) }, paint, update)
+    assert s.tab == AGENTS && s.plan[0].done && s.plan_changed
+    // Here Space talks to the agent.
+    w.input_with(mut s, .Key { key: .Space }, paint, update)
+    assert s.tab == AGENTS && s.hearing == .On
+    w.input_with(mut s, .Key { key: .Escape }, paint, update)
+    s.tab = NOTES
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    // From the other pages, it opens Talk and listens. Escape stops.
+    w.input_with(mut s, .Key { key: .Space }, paint, update)
+    assert s.tab == 0 && s.hearing == .On && s.order == "start"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut s, .Key { key: .Escape }, paint, update)
+    assert s.hearing == .Off && s.order == "cancel"
+
+    s.talks = [Talk { name: "Research", lines: [Line { who: "agent", day: "2026-12-28", time: "08:00", text: "New.\n\nFrom [Example](https://example.com/a)\n" }] }]
+    w.input_with(mut s, .Activate { id: page.child("dock").child("Agents") }, paint, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut s, .Activate { id: page.child("Agents").child("sides").child("rail").child("list").index(2).child("seat") }, paint, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    assert opened(s) == .Some(2)
+    // The header, the conversation and the text box start at one edge, in the panel next to the sidebar.
+    let open = page.child("Agents").child("sides").child("open")
+    let .Some(head) = w.rect_of(open.child("head")) else { fail std.NotFound {} }
+    let .Some(lane) = w.rect_of(talk_id("Research").child("center").child("lane")) else { fail std.NotFound {} }
+    let .Some(pen) = w.rect_of(open.child("compose")) else { fail std.NotFound {} }
+    let .Some(panel) = w.rect_of(open) else { fail std.NotFound {} }
+    assert head.x == lane.x && lane.x == pen.x && head.w == pen.w && panel.x == RAIL
+    let line = talk_id("Research").child("center").child("lane").index(0).child("reply").child("markdown").index(1).child("part").child("body").child("text").index(0)
+    w.input_with(mut s, .Activate { id: line.index(1) }, paint, update)
+    assert s.link == "https://example.com/a"
+    s.scroll = false
+    s.chats[0].lines.push(Line { who: "lyla", day: s.today.clone(), time: "09:31", text: "**Hi**" })
+    w.input_with(mut s, .Activate { id: page.child("Agents").child("sides").child("rail").child("dock").child("Chat") }, paint, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    assert s.tab == CHAT && s.scroll && w.rect_of(thread_id(s.here)) is .Some(_)
+    let last = thread_id(s.here).child("center").child("lane").index(1)
+    w.input_with(mut s, .Activate { id: last.child("reply").child("foot").child("copy") }, paint, update)
+    assert s.copy == "**Hi**" && s.copied == "**Hi**"
+    // The chat listens where it is.
+    w.input_with(mut s, .Key { key: .Space }, paint, update)
+    assert s.tab == CHAT && s.hearing == .On
+}
+
+priv fn heard(kind: str, text: str) -> Heard { Heard { kind: kind.clone(), text: text.clone(), level: 0.5 } }
+priv fn press(mut s: State, move m: Msg) { let c = ui.Cmds.new<Msg>(); on(mut s, move m, mut c) }
+
+test "the menu bar opens pages, settings and a new agent" {
+    let s = at("2026-12-28")
+    s.agents = starters()
+    s.pa.at = "https://pa.example"
+    for item in 0..13 {
+        let .Some(msg) = chosen(s, item.to_i32()) else { fail std.NotFound {} }
+        press(mut s, move msg)
+        if item < 5 { assert s.tab == item }
+        if item == 5 { assert s.tab == SETTINGS && s.section == 0 }
+        if item == 6 { assert s.tab == AGENTS && s.open is .New }
+        if item == 7 { assert s.hearing == .On }
+        if item == 9 { assert s.tab == CHAT && s.here.is_empty() && s.hearing == .Off }
+        if item == 11 { assert s.narrow }
+        if item == 12 { assert s.tab == NOTES && s.sheet is .Some(_) && s.focus }
+    }
+    assert s.link == "https://pa.example" && chosen(s, 13) is .None && chosen(s, -1) is .None
+}
+
+test "the settings open from the dock, and a fact goes after the second click" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.memory = ["Likes tea", "Lives in Kochi"]
+        let w = ui.Scene.open<Msg>(256, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let page = ui.key("root").child("page")
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        w.input_with(mut s, .Activate { id: page.child("dock").child("Settings") }, paint, update)
+        assert s.tab == SETTINGS
+        for i in 0..SECTIONS.len() {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+            w.input_with(mut s, .Activate { id: page.child("Settings").child("sides").child("rail").index(i) }, paint, update)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+            assert s.section == i && w.rect_of(page.child("Settings").child("sides").child("panel").child("open ${SECTIONS[i].0}").child("center").child("column")) is .Some(_)
+        }
+        press(mut s, .Forget(0))
+        assert s.memory.len() == 2
+        press(mut s, .Forget(1))
+        press(mut s, .Forget(1))
+        save(mut s)?
+        assert s.memory == ["Likes tea"] && std.sys.Fs.read_text(memory_path("/l"))? == "- Likes tea\n"
+        // Without an app of its own there is nothing to start at login.
+        press(mut s, .Stay)
+        assert !s.staying
+    }
+}
+
+test "speech becomes one question, and what comes too late is ignored" {
+    let s = at("2026-12-28")
+    take_in(mut s, heard("ready", ""))
+    assert s.awake && s.hearing == .Off
+    press(mut s, .Talk)
+    // Pressing again before the microphone is on gives up instead of waiting for words.
+    press(mut s, .Talk)
+    assert s.hearing == .Off && s.order == "cancel"
+    take_in(mut s, heard("done", "too late"))
+    assert said(s).is_empty()
+
+    press(mut s, .Talk)
+    for _i in 0..40 { take_in(mut s, heard("level", "")) }
+    take_in(mut s, heard("words", "Plan my"))
+    assert s.heard == "Plan my" && s.levels.len() == 30
+    press(mut s, .Talk)
+    assert s.hearing == .Ending && s.order == "stop"
+    take_in(mut s, heard("done", "Plan my day."))
+    take_in(mut s, heard("done", "Plan my day."))
+    assert s.hearing == .Off && said(s).len() == 1 && said(s)[0].text == "Plan my day." && s.ask
+    // She does not listen while she thinks.
+    press(mut s, .Talk)
+    assert s.hearing == .Off
+
+    s.ask = false
+    press(mut s, .Talk)
+    take_in(mut s, heard("done", " "))
+    assert s.hearing == .Off && !s.ask && said(s).len() == 1 && !s.error.is_empty()
+    press(mut s, .Talk)
+    take_in(mut s, heard("error", "I found no microphone."))
+    assert s.hearing == .Off && s.error == "I found no microphone."
+}
+
+test "a line from the microphone that arrives in two parts is read once" {
+    let rest = std.bytes.Bytes.new()
+    rest.push_str("{\"kind\":\"level\",\"text\":\"\",\"level\":0.25}\nnot json\n{\"kind\":\"wor")
+    let first = take_lines(mut rest)
+    assert first.len() == 1 && first[0].level == 0.25
+    rest.push_str("ds\",\"text\":\"h\u{e9}llo\",\"level\":0}\n")
+    let second = take_lines(mut rest)
+    assert second.len() == 1 && second[0].text == "h\u{e9}llo" && rest.is_empty()
+}
+
+test "the home screen says what is next" {
+    let s = at("2026-12-28")
+    assert greeting(s).starts_with("Hi, I'm Lyla")
+    s.chats = [Chat { id: "a", lines: [Line { who: "lyla", day: "2026-12-27", time: "20:00", text: "Good night." }] }]
+    // Until the first talk is over, she comes back to it.
+    assert greeting(s).starts_with("Let's pick up")
+    s.settings.met = true
+    assert greeting(s) == "Morning. What does today look like?"
+    s.plan = [Task { time: "09:00", task: "Past", done: false }, Task { time: "11:00", task: "Call", done: false }, Task { time: "10:00", task: "Done", done: true }, Task { time: "", task: "Any time", done: false }]
+    s.todos = [Todo { title: "Tomorrow", due: "2026-12-29", time: "09:40" }, Todo { title: "Charge", due: "2026-12-28", time: "10:30" }]
+    assert greeting(s) == "Morning. Next is Charge, at 10:30."
+    assert away("09:30", "09:30") == "now" && away("09:30", "10:12") == "in 42 minutes" && away("09:30", "11:30") == "in 2 hours" && away("09:30", "10:35") == "in 1 hour 5 min"
+}
+
+priv fn plain(text: str) -> Vec<Piece> { [Piece { text: text.clone() }] }
+
+test "Markdown becomes the blocks T3 Code would show" {
+    let p = parts_of("# Top\n\nSay **it `now`**, see [this](https://a.b) or [that](javascript:x).\n\n1. One\n   - Deep\n2. Two\n\n> Quote\n\n- [x] Done\n-\n\n```js\nlet a\n```\n")
+    assert p.len() == 9 && p[0].gap == 0.0 && p[0].body == .Text { level: 1, pieces: plain("Top") }
+    // A link that is not a web address stays plain text.
+    assert p[1].body == .Text { level: 0, pieces: [
+        Piece { text: "Say " }, Piece { text: "it ", bold: true }, Piece { text: "now", bold: true, code: true }, Piece { text: ", see " }
+        Piece { text: "this", link: "https://a.b" }, Piece { text: " or " }, Piece { text: "that" }, Piece { text: "." }
+    ] }
+    assert p[2].lead == [Lead.Mark("1.")] && p[3].lead == [Lead.Room(true), Lead.Mark("\u{2022}")]
+    assert p[4].lead == [Lead.Mark("2.")] && p[5].lead == [Lead.Bar]
+    assert p[6].lead == [Lead.Mark("[x]")] && p[7].lead == [Lead.Mark("\u{2022}")]
+    assert p[8].lead.is_empty() && p[8].body == .Fence { lang: "js", code: "let a\n" }
+    let t = parts_of("| A | B |\n|---|--:|\n| 1 \\| 2 | `z` |\n| one |\n")
+    let .Table { rows, right } = t[0].body else { fail std.NotFound {} }
+    assert t.len() == 1 && right == [false, true] && rows.len() == 3
+    assert rows[1][1] == [Piece { text: "z", code: true }] && rows[2][1].is_empty()
+    assert first_line("**Big** [news](https://a.b)\nmore") == "Big news" && parts_of("").is_empty()
+}
+
+test "an answer lists what it changed, and the next question clears it" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.plan = [Task { time: "10:00", task: "Edit", done: true }, Task { time: "11:00", task: "Call", done: false }]
+        let a = answer("ok")
+        a.plan_day = "2026-12-28"
+        a.plan = [Task { time: "10:00", task: "Edit", done: true }, Task { time: "12:00", task: "Call", done: false }]
+        a.cards = [Filing { desk: "Videos", title: "Desk", column: "Ideas" }]
+        a.drop_notes = ["Old"]
+        accept(mut s, a)?
+        assert s.deeds == [Deed { tab: AGENTS, agent: "Planner", text: "12:00 Call" }, Deed { tab: AGENTS, agent: "Videos", text: "Desk" }, Deed { tab: NOTES, text: "Removed: Old" }]
+        accept(mut s, answer("Nothing to do"))?
+        assert s.deeds.is_empty()
+        s.deeds = [Deed { tab: 1, text: "x" }]
+        say(mut s, "next")
+        assert s.deeds.is_empty()
+    }
+}
+
+test "cards are filed on desks, a bad column is left out, and a new desk needs no new page" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        let a = answer("ok")
+        a.agents = [Hire { name: "Gym", job: "Coach me", sees: "you", columns: ["This week", "Done", "Done", " "] }]
+        a.cards = [Filing { desk: "Videos", title: "Desk", column: "Ideas", note: "**Open** on the desk\n\nThen the rest.", day: "2026-12-30" }, Filing { desk: "Videos", title: "Email", column: "Later" }, Filing { desk: "Gym", title: "Squats", column: "This week" }, Filing { desk: "Research", title: "X", column: "Ideas" }]
+        accept(mut s, a)?
+        assert s.agents[3].columns == ["This week", "Done"] && cards_of(s, "Gym").len() == 1
+        assert cards_of(s, "Videos") == [DeskCard { title: "Desk", column: "Ideas", note: "**Open** on the desk\n\nThen the rest.", day: "2026-12-30" }]
+        assert s.error.contains("Research")
+        // The model repeating a card without its day keeps the day.
+        let b = answer("ok")
+        b.cards = [Filing { desk: "Videos", title: "Desk", column: "Shot", note: "Shot it." }]
+        b.drop_cards = [Filing { desk: "Gym", title: "Squats" }]
+        accept(mut s, b)?
+        let again = load("/l", "2026-12-28")?
+        assert cards_of(again, "Videos") == [DeskCard { title: "Desk", column: "Shot", note: "Shot it.", day: "2026-12-30" }] && cards_of(again, "Gym").is_empty()
+        assert brief(again)?.contains("Columns: This week, Done") && brief(again)?.contains("- [Shot 2026-12-30] Desk. Shot it.")
+        assert top_card(again, again.agents[1]) is .Some(c) && c.title == "Desk"
+    }
+}
+
+test "the old videos become a desk once, and videos.json moves aside" {
+    provide { std.sys.MemFs } {
+        let _ = load("/l", "2026-12-28")?
+        std.sys.write_text(agents_path("/l"), "[{\"name\":\"Videos\",\"ask\":\"Post\",\"board\":\"videos\"}]")?
+        std.sys.write_text("/l/videos.json", "[{\"title\":\"Desk\",\"how\":\"45 seconds\",\"status\":\"shot\"},{\"title\":\"Old\",\"status\":\"posted\",\"day\":\"2026-12-01\"},{\"title\":\"New\"}]")?
+        let s = load("/l", "2026-12-28")?
+        assert s.agents[0].columns == ["Ideas", "Shot", "Posted"] && s.agents[0].board.is_empty()
+        assert cards_of(s, "Videos") == [DeskCard { title: "Desk", column: "Shot", note: "45 seconds" }, DeskCard { title: "Old", column: "Posted", day: "2026-12-01" }, DeskCard { title: "New", column: "Ideas" }]
+        assert !std.sys.Fs.exists("/l/videos.json")? && std.sys.Fs.exists(desk_path("/l", "Videos"))? && std.sys.Fs.list("/l/desks/old")?.len() == 1
+        let again = load("/l", "2026-12-29")?
+        assert again.agents[0].columns.len() == 3 && cards_of(again, "Videos").len() == 3 && std.sys.Fs.list("/l/desks/old")?.len() == 1
+    }
+}
+
+test "a card opens its page, moves to another column, and goes after the second click" {
+    let s = at("2026-12-28")
+    s.agents = starters()
+    s.desks = [Desk { name: "Videos", cards: [DeskCard { title: "Desk", column: "Ideas", note: "**Hook** first\n\nThen the desk.", day: "2026-12-30" }] }]
+    press(mut s, .Meet("Videos"))
+    let w = ui.Scene.open<Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let open = ui.key("root").child("page").child("Agents").child("sides").child("open")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut s, .Activate { id: open.child("board").index(0).child("cards").index(0) }, paint, update)
+    assert s.card == "Desk"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+    w.input_with(mut s, .Activate { id: open.child("card").child("column").child("where").child("columns").index(1) }, paint, update)
+    assert cards_of(s, "Videos")[0].column == "Shot" && s.desks_changed
+    press(mut s, .Move("Nowhere"))
+    assert cards_of(s, "Videos")[0].column == "Shot"
+    press(mut s, .Discard)
+    assert cards_of(s, "Videos").len() == 1 && s.sure
+    press(mut s, .Discard)
+    assert cards_of(s, "Videos").is_empty() && s.card.is_empty()
+    press(mut s, .Card("Desk"))
+    press(mut s, .Side(1))
+    assert s.card.is_empty()
+}
+
+test "reminders come once, at their time, and only for what is open" {
+    let plan: Vec<Task> = [
+        Task { time: "10:00", task: "Edit", done: false }
+        Task { time: "10:00", task: "Done already", done: true }
+        Task { time: "", task: "No time", done: false }
+    ]
+    let todos: Vec<Todo> = [
+        Todo { title: "Edit", due: "2026-12-28", time: "10:00" }
+        Todo { title: "Pay rent", due: "2026-12-28" }
+        Todo { title: "Missed while asleep", due: "2026-12-27", time: "18:00" }
+        Todo { title: "Some day" }
+    ]
+    let day = "2026-12-28"
+    assert due(plan, todos, day, "2026-12-28 09:59:58", "2026-12-28 10:00:03") == ["Edit"]
+    assert due(plan, todos, day, "2026-12-28 10:00:03", "2026-12-28 10:00:08").is_empty()
+    assert due(plan, todos, day, "2026-12-27 17:00:00", "2026-12-28 09:00:00") == ["Pay rent", "Missed while asleep"]
+}
+
+test "the first look at the clock is silent, and a late one tells everything once" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let s = load("/l", "2026-12-28")?
+        s.todos = [Todo { title: "A", due: "2026-12-28", time: "08:00" }, Todo { title: "B", due: "2026-12-28", time: "11:00" }, Todo { title: "C", due: "2026-12-28", time: "11:30" }]
+        s.todos_changed = true
+        save(mut s)?
+        remind("/l", "2026-12-28 10:00:00")?
+        assert ui.desktop.MemoryDesktopCtrl.notifications().is_empty()
+        remind("/l", "2026-12-28 12:00:00")?
+        remind("/l", "2026-12-28 12:00:05")?
+        let told = ui.desktop.MemoryDesktopCtrl.notifications()
+        assert told.len() == 1 && told[0].title == "2 reminders" && told[0].body == "B\nC"
+    }
+}
+
+test "ticking a repeating to-do moves it past today" {
+    let t = Todo { title: "Post", due: "2026-12-07", repeat: "weekly" }
+    finish(mut t, "2026-12-28", false)
+    assert !t.done && t.due == "2027-01-04"
+    let m = Todo { title: "Rent", due: "2026-12-31", repeat: "monthly" }
+    finish(mut m, "2026-12-28", false)
+    assert m.due == "2027-01-31"
+    let once = Todo { title: "Call" }
+    finish(mut once, "2026-12-28", true)
+    assert once.done && shown(once, "2026-12-28") && !shown(once, "2026-12-29")
+}
+
+test "an agent runs at its time, catches up once, and waits after a failure" {
+    let t = Agent { name: "Reels", ask: "", every: "weekly", weekday: "Monday", time: "08:00", since: "2026-12-20 10:00:00" }
+    let r = Run { name: "Reels" }
+    assert last_slot(t, "2026-12-28 07:59:00") == "2026-12-21 08:00" && last_slot(t, "2026-12-30 07:00:00") == "2026-12-28 08:00"
+    assert wanted(t, r, "2026-12-30 07:00:00", false) && !wanted(t, r, "2026-12-30 07:00:00", true)
+    r.at = "2026-12-28 08:00:04"
+    assert !wanted(t, r, "2026-12-30 07:00:00", false)
+    t.asked = "2026-12-30 06:00:00"
+    r.tried = "2026-12-30 06:00:02"
+    assert !wanted(t, r, "2026-12-30 07:00:00", true) && wanted(t, r, "2026-12-30 07:00:00", false)
+    t.asked = "2026-12-30 07:00:00"
+    assert wanted(t, r, "2026-12-30 07:00:01", true)
+    // A schedule set after today's time starts with the next one.
+    let new = Agent { name: "New", ask: "", every: "daily", time: "08:00", since: "2026-12-28 09:00:00" }
+    assert !wanted(new, r, "2026-12-28 09:00:05", false) && wanted(new, Run { name: "New" }, "2026-12-29 08:00:02", false)
+}
+
+test "what an agent did is kept, told and filed once, and stays when the next run fails" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let s = load("/l", "2026-12-28")?
+        assert s.agents.len() == 3 && keeper(s, "plan") == "Planner" && s.agents[1].columns.len() == 3
+        // A desk files on its own board, whatever desk it names.
+        let did = Outcome { report: "Two ideas", tasks: [Item { title: "Watch hooks", note: "Weekly" }], cards: [Filing { desk: "Planner", title: "Desk", column: "Ideas" }], plan_day: "2026-12-28", plan: [Task { time: "10:00", task: "Sneaky", done: false }] }
+        file_outcome("/l", "Videos", "2026-12-28 08:00:04", .Ok(move did), false)?
+        file_outcome("/l", "Videos", "2026-12-29 08:00:04", .Err("Usage limit"), false)?
+        file_outcome("/l", "Research", "2026-12-28 08:00:05", .Ok(Outcome { report: "Nothing new", news: false }), false)?
+        let r = run_of(load_runs("/l")?, "Videos")
+        assert r.at == "2026-12-28 08:00:04" && r.tried == "2026-12-29 08:00:04" && r.error == "Usage limit" && r.going.is_empty()
+        // Nothing new is no reason for a notification.
+        assert ui.desktop.MemoryDesktopCtrl.notifications().len() == 1
+        collect(mut s)?
+        refresh(mut s)?
+        assert cards_of(s, "Videos").len() == 1 && s.agents[1].items == [Item { title: "Watch hooks", note: "Weekly" }] && unread(s, s.agents[1])
+        // Only the planner may touch the plan.
+        assert s.plan.is_empty() && std.sys.Fs.list("/l/done")?.is_empty()
+        assert last_said(s.talks[1]) == "Two ideas"
+        let again = load("/l", "2026-12-28")?
+        assert cards_of(again, "Videos").len() == 1 && again.agents[1].items.len() == 1
+    }
+}
+
+test "words on an agent's page go to that agent, and it hears only what it may" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.time = "09:30"
+        s.clock = "09:30:15"
+        s.memory = ["Secret plan"]
+        s.busy = true
+        press(mut s, .Meet("Research"))
+        press(mut s, .Draft("Compare two laptops"))
+        press(mut s, .Send)
+        assert s.chats.is_empty() && s.side == 1 && working(s.agents[2], Run { name: "Research" })
+        save(mut s)?
+        std.sys.write_text(memory_path("/l"), "- Secret plan\n")?
+        let told = errand("/l", load_agents("/l")?[2], "2026-12-28 09:30:16")?
+        assert told.contains("Them: Compare two laptops") && told.contains("Answer their last message") && !told.contains("Secret plan")
+        assert errand("/l", load_agents("/l")?[0], "2026-12-28 09:30:16")?.contains("Secret plan")
+        let plain = Agent { name: "R", ask: "" }
+        assert outcome_schema(plain).contains("report") && !outcome_schema(plain).contains("cards")
+        assert outcome_schema(s.agents[1]).contains("\"cards\"") && !outcome_schema(s.agents[1]).contains("drop_cards")
+        for a in [plain.clone(), s.agents[0].clone(), s.agents[1].clone()] { let _ = std.json.decode<std.json.Value>(outcome_schema(a))? }
+        // On the settings and for a new one, the words go to Lyla.
+        s.busy = false
+        press(mut s, .Side(2))
+        press(mut s, .Draft("Do it weekly"))
+        press(mut s, .Send)
+        assert said(s).len() == 1 && said(s)[0].text.contains("\"Research\"") && s.tab == CHAT
+    }
+}
+
+test "an agent's schedule and end are the owner's to set, and new access starts it over" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.clock = "09:30:15"
+        press(mut s, .Add(3))
+        assert s.agents[3].name == "Morning brief" && opened(s) == .Some(3)
+        press(mut s, .Every("weekly"))
+        press(mut s, .Shift(-15))
+        assert s.agents[3].time == "07:45" && s.agents[3].since == "2026-12-28 09:30:15" && shift("00:05", -15) == "23:50"
+        std.sys.Fs.make_dir_all("/l/news/Morning brief")?
+        std.sys.write_text(talk_file("/l", "Morning brief", "2026-12-28 08:00:00", false), "Private mail")?
+        let a = answer("ok")
+        a.agents = [Hire { name: "Morning brief", job: "News", sees: "web" }, Hire { name: "Planner", job: "Plan", sees: "web" }]
+        accept(mut s, a)?
+        assert s.agents[3].source == "web" && s.agents[0].source == "you" && s.agents[0].board == "plan"
+        assert !errand("/l", s.agents[3], "2026-12-28 09:31:00")?.contains("Private mail")
+        press(mut s, .Meet("Morning brief"))
+        press(mut s, .Fire)
+        assert s.agents.len() == 4
+        press(mut s, .Fire)
+        press(mut s, .Meet("Planner"))
+        press(mut s, .Fire)
+        press(mut s, .Fire)
+        assert s.agents.len() == 3
+    }
+}
+
+test "what she looked up before becomes agents" {
+    provide { std.sys.MemFs } {
+        let _ = load("/l", "2026-12-28")?
+        std.sys.write_text("/l/topics.json", "[{\"name\":\"Reels\",\"ask\":\"Trends\",\"source\":\"web\",\"every\":\"weekly\",\"weekday\":\"Monday\",\"time\":\"08:00\"}]")?
+        let all = load_agents("/l")?
+        assert all.len() == 4 && all[3].name == "Reels" && all[3].every == "weekly"
+    }
+}
+
+priv fn mailed(text: str) -> Result<str, str> {
+    match read_outcome(Agent { name: "Mail", ask: "", source: "google" }, "{\"is_error\":false,\"structured_output\":{\"report\":${std.json.encode(text)},\"tasks\":[{\"title\":${std.json.encode(text)}}]}}", "") {
+        .Ok(o) => if o.tasks[0].title == o.report { .Ok(o.report.clone()) } else { .Err("different") }
+        .Err(why) => .Err(move why)
+    }
+}
+
+test "a Google report links only to Google, and says when Google is not connected" {
+    let good = "1 email needs a reply.\n\n### Sam\nWants a date. [Open in Gmail](https://mail.google.com/mail/u/0/#all/1a)"
+    assert mailed(good) == .Ok(good.clone()) && first_line(good) == "1 email needs a reply."
+    assert mailed("See [this](https://evil.example/a) and www.evil.example") == .Ok("See [this](evil.example/a) and evil.example")
+    for sly in ["[a](hthttps://tps://evil.example)", "[a](https&#58;//evil.example)", "| a |\n|---|\n| [a](https:\\/\\/evil.example) |"] {
+        assert mailed(sly) is .Err(_)
+    }
+    assert mailed("NO_GOOGLE") is .Err(why) && why.contains("Google")
+}
+
+test "an agent that keeps failing does not hold up the others" {
+    let agents: Vec<Agent> = [Agent { name: "Email", ask: "", source: "google", every: "daily" }, Agent { name: "Reels", ask: "", every: "daily" }]
+    let runs: Vec<Run> = [Run { name: "Email", tried: "2026-12-29 08:00:00" }]
+    assert next_agent(agents, runs, "2026-12-29 09:00:00", false) is .Some(t) && t.name == "Reels"
+    assert next_agent(agents, [], "2026-12-29 09:00:00", false) is .Some(t) && t.name == "Email"
+    assert next_agent(agents, runs, "2026-12-29 09:00:00", true) is .None
+}
+
+test "to-dos, notes and agents are filed, and nothing written is lost" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.time = "09:30"
+        s.clock = "09:30:15"
+        let a = answer("ok")
+        a.todos = [Todo { title: "Call Sam", time: "17:00" }, Todo { title: "Bad", due: "tomorrow", time: "25:00" }]
+        a.notes = [Note { title: "../../Ideas", text: "One" }]
+        a.agents = [Hire { name: "Reels", job: "Trends", urls: ["https://example.com"], every: "daily", time: "7am", now: true, tasks: ["Hooks"] }, Hire { name: "Email", sees: "google", job: "Replies", urls: ["https://example.org"], every: "daily" }]
+        accept(mut s, a)?
+        assert s.todos[0].due == "2026-12-28" && s.todos[1].due.is_empty() && s.todos[1].time.is_empty()
+        assert s.agents[3].time == "08:00" && s.agents[3].asked == "2026-12-28 09:30:15" && s.agents[3].items.len() == 1
+        assert std.sys.Fs.list("/l/notes")?.len() == 2
+        let b = answer("ok")
+        b.notes = [Note { title: "../../Ideas", text: "One\nTwo" }]
+        b.todos = [Todo { title: "Call Sam", due: "2026-12-28", time: "17:00", done: true }]
+        b.drop_todos = ["Bad"]
+        accept(mut s, b)?
+        let again = load("/l", "2026-12-28")?
+        assert again.notes.len() == 1 && again.notes[0].text == "One\nTwo\n" && std.sys.Fs.list("/l/notes/old")?.len() == 1
+        assert again.todos.len() == 1 && again.todos[0].done
+        let told = brief(again)?
+        assert told.contains("- [x] Call Sam") && told.contains("One\nTwo") && told.contains("Every day at 08:00. Trends") && told.contains("- https://example.com")
+        assert told.contains("Sees their email and calendar. Every day at 08:00. Replies") && !told.contains("example.org")
+    }
+}
+
+priv fn linked(id: str, title: str) -> Todo { Todo { id: id.clone(), title: title.clone(), due: "2026-12-29", remind: true } }
+
+test "to-dos changed here and in PA come together, and nothing doubles" {
+    let base: Vec<Todo> = [linked("a", "Call"), linked("b", "Pay"), linked("c", "Gone there"), linked("d", "Gone there, changed here"), linked("e", "Drop")]
+    let here: Vec<Todo> = [
+        Todo { time: "17:00", ..linked("a", "Call") }, Todo { done: true, done_on: "2026-12-28", ..linked("b", "Pay") }
+        linked("c", "Gone there"), Todo { time: "08:00", ..linked("d", "Gone there, changed here") }
+        Todo { title: "Twin" }, Todo { title: "New", repeat: "daily" }, Todo { title: "Old", done: true, done_on: "2026-12-01" }
+    ]
+    let there: Vec<Todo> = [
+        Todo { title: "Call Sam", list: "Work", ..linked("a", "") }, Todo { notes: "2000", ..linked("b", "Pay") }, linked("e", "Drop")
+        Todo { id: "f", title: "Twin", notes: "Kept", remind: false }, Todo { id: "g", title: "From the phone", remind: false }
+        Todo { id: "h", title: "Done last week", done: true, done_on: "2026-12-20" }
+    ]
+    let (kept, ops) = merge_todos(here, base, there, [Removal { kind: "todo", id: "e", title: "Drop" }], "2026-12-28")
+    let call = Todo { time: "17:00", list: "Work", ..linked("a", "Call Sam") }
+    let pay = Todo { notes: "2000", done: true, done_on: "2026-12-28", ..linked("b", "Pay") }
+    let again = Todo { time: "08:00", ..linked("", "Gone there, changed here") }
+    let new = Todo { title: "New", repeat: "daily", due: "2026-12-28" }
+    assert kept == [call.clone(), pay.clone(), there[3].clone(), there[4].clone(), again.clone(), new.clone(), here[6].clone()]
+    assert ops == [Op.PutTodo(call), Op.TickTodo(pay), Op.DropTodo("e"), Op.PutTodo(again), Op.PutTodo(new)]
+    // With both sides the same there is nothing left to do.
+    let (same, none) = merge_todos(there.slice(3, 5), there, there.slice(3, 5), [], "2026-12-28")
+    assert same == there.slice(3, 5) && none.is_empty()
+}
+
+priv fn pa_note(id: str, title: str, body: str, file: str) -> PaNote { PaNote { id: id.clone(), title: title.clone(), body: body.clone(), file: file.clone() } }
+
+test "notes keep the newer side, and a clash loses nothing" {
+    let base: Vec<PaNote> = [pa_note("a", "Same", "1", "Same"), pa_note("b", "Here", "1", "Here"), pa_note("c", "There", "1", "There"), pa_note("d", "Both", "1", "Both"), pa_note("e", "Deleted", "1", "Deleted"), pa_note("f", "Emptied", "1", "Emptied"), pa_note("g", "Name", "1", "Name")]
+    let files: Vec<Note> = []
+    for (name, text) in [("Same", "1\n"), ("Here", "2\n"), ("There", "1\n"), ("Both", "2\n"), ("Deleted", "1\n"), ("Emptied", "\n"), ("Name", "1\n"), ("Only here", "x\n"), ("ideas", "mine\n"), ("Twin", "t\n")] { files.push(Note { title: name.clone(), text: text.clone() }) }
+    let there: Vec<PaNote> = [
+        pa_note("a", "Same", "1", ""), PaNote { place: .Some("Kochi"), lat: .Some(9.93), lng: .Some(76.26), ..pa_note("b", "Here", "1", "") }, pa_note("c", "There", "3", ""), pa_note("d", "Both", "3", "")
+        pa_note("f", "Emptied", "1", ""), pa_note("g", "New: name", "1", ""), pa_note("h", "Ideas", "theirs", ""), pa_note("i", "", "no title", ""), pa_note("j", "", "none either", ""), pa_note("k", "Twin", "t", "")
+    ]
+    let (known, m) = merge_notes(files, base, there, [])
+    let names: Vec<str> = []
+    for n in known { names.push(n.file.clone()) }
+    assert names == ["Same", "Here", "There", "Both", "Emptied", "New  name", "Ideas 2", "Untitled", "Untitled 2", "Twin"]
+    // The place goes back with the text, or PA would drop it.
+    assert m.ops == [Op.PutNote(PaNote { body: "2", file: "Here", ..there[1].clone() }), Op.PutNote(pa_note("", "Only here", "x", "Only here")), Op.PutNote(pa_note("", "ideas", "mine", "ideas"))]
+    assert m.shelve == ["Both", "Name", "Deleted"] && m.lost == ["Both"]
+    let wrote: Vec<str> = []
+    for n in m.write { wrote.push("${n.title}=${n.text}") }
+    assert wrote == ["There=3", "Both=3", "Emptied=1", "New  name=1", "Ideas 2=theirs", "Untitled=no title", "Untitled 2=none either"]
+    let (_, gone) = merge_notes([], [], there.slice(0, 1), [Removal { kind: "note", id: "a", title: "Same" }])
+    assert gone.ops == [Op.DropNote("a")] && gone.write.is_empty()
+}
+
+priv fn day_of(base: str, here: str, there: str) -> (str, str) {
+    let files: Vec<Note> = [Note { title: "2026-12-28", text: "$here\n\n" }]
+    let agreed: Vec<PaDay> = if base.is_empty() { [] } else { [PaDay { day: "2026-12-28", body: base.clone() }] }
+    let m = merge_days(files, agreed, [PaDay { day: "2026-12-28", mood: .Some("good"), body: there.clone() }], [])
+    let wrote = if m.write.is_empty() { "" } else { m.write[0].text.clone() }
+    let sent = ""
+    for op in m.ops { if op is .PutDay(d) && d.mood == .Some("good") { sent = d.body.clone() } }
+    (move wrote, if m.shelve.is_empty() { move sent } else { "shelved" })
+}
+
+test "a journal day keeps what was added on both sides" {
+    assert day_of("a", "a", "a") == ("", "") && day_of("a", "a", "a b") == ("a b", "") && day_of("a", "a\n\nb", "a") == ("", "a\n\nb")
+    assert day_of("a", "a\n\nb", "a\n\nc") == ("a\n\nc\n\nb", "a\n\nc\n\nb")
+    assert day_of("", "mine", "theirs") == ("theirs\n\nmine", "theirs\n\nmine")
+    // Shortened in PA, added to here.
+    assert day_of("a b", "a b\n\nc", "a") == ("a\n\nc", "a\n\nc")
+    // The text went out, and Lyla stopped before she knew.
+    assert day_of("a", "a\n\nb", "a\n\nb") == ("", "") && day_of("a", "a\n\nb\n\nc", "a\n\nb") == ("", "a\n\nb\n\nc")
+    assert day_of("a", "x", "y") == ("y", "shelved")
+    let alone = merge_days([Note { title: "2026-12-28", text: "new\n\n" }], [], [], [])
+    assert alone.ops == [Op.PutDay(PaDay { day: "2026-12-28", body: "new" })]
+}
+
+test "deleting from PA waits for a yes" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.pa = Pa { on: true, todos: [linked("a", "Call")], notes: [pa_note("n", "A/B", "x", "A B")] }
+        s.todos = [linked("a", "Call"), Todo { title: "Only here" }]
+        write_whole("/l/notes/A B.md", "x\n")?
+        let a = answer("Sure.")
+        a.drop_todos = ["Call", "Only here"]
+        a.drop_notes = ["A/B"]
+        a.journal = "Good day."
+        accept(mut s, a)?
+        assert s.todos.len() == 1 && s.asks.len() == 2 && s.deeds == [Deed { tab: JOURNAL, text: "Added to today's journal" }, Deed { tab: AGENTS, agent: "Planner", text: "Removed: Only here" }]
+        assert std.sys.Fs.read_text(journal_path("/l", "2026-12-28"))? == "Good day.\n\n" && s.pa_want == "sync"
+        press(mut s, .Remove(1))
+        press(mut s, .Keep(0))
+        save(mut s)?
+        assert s.asks.is_empty() && s.todos.len() == 1 && load_pa("/l")?.gone == [Removal { kind: "note", id: "n", title: "A B" }]
+        assert !std.sys.Fs.exists("/l/notes/A B.md")? && std.sys.Fs.list("/l/notes/old")?.len() == 1
+        // A repeating one in PA is ticked off, and PA adds the next.
+        s.todos[0].repeat = "daily"
+        press(mut s, .Finish(0))
+        assert s.todos[0].done && s.todos[0].due == "2026-12-29"
+    }
+}
+
+test "PA reminds about the to-dos it knows, Lyla about the rest" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let s = load("/l", "2026-12-29")?
+        s.pa = Pa { on: true, todos: [linked("a", "In PA"), linked("b", "Moved here")] }
+        s.pa_changed = true
+        s.todos = [linked("a", "In PA"), Todo { time: "09:30", ..linked("b", "Moved here") }]
+        s.todos_changed = true
+        save(mut s)?
+        remind("/l", "2026-12-29 08:00:00")?
+        remind("/l", "2026-12-29 10:00:00")?
+        let told = ui.desktop.MemoryDesktopCtrl.notifications()
+        assert told.len() == 1 && told[0].body == "Moved here"
+    }
+}
+
+test "what curl prints is split into PA's answers" {
+    let got = replies("[{\"title\":\"lyla 1\"}]\nlyla 200 \nSign in first.\nlyla 401\n\nlyla 000 \n")
+    assert got == [Reply { code: 200, body: "[{\"title\":\"lyla 1\"}]", token: "" }, Reply { code: 401, body: "Sign in first.", token: "" }, Reply { code: 0, body: "", token: "" }]
+    assert replies("{}\nlyla 200 abc.def\n")[0].token == "abc.def" && replies("").is_empty()
+}
+
+test "T3 Code's threads are read, and a thread that stops is told once" {
+    let out = "lyla-folder /p/app\n[{\"threadId\":\"a\",\"title\":\"Fix\",\"status\":\"running\",\"settled\":false,\"providerInstanceId\":\"claude\",\"model\":\"opus\",\"parentThreadId\":null},{\"threadId\":\"b\",\"title\":\"Old\",\"status\":\"completed\",\"settled\":true},{\"threadId\":\"c\",\"title\":\"Child\",\"status\":\"running\",\"parentThreadId\":\"a\"},{\"threadId\":\"d\",\"title\":\"Ask\",\"status\":\"running\",\"waitingForInput\":true}]\nlyla-folder /p/site\n[]\nlyla-folder /p/app\n[]\n"
+    let .Some(got) = read_look(out) else { fail std.NotFound {} }
+    assert got.0 == [Project { folder: "/p/app", provider: "claude", model: "opus" }, Project { folder: "/p/site" }] && got.1.len() == 2 && got.1[0].state == "working" && got.1[1].state == "waiting" && got.1[0].project == "/p/app"
+    assert read_look("lyla-none\n") is .None && read_look("") is .Some(_)
+    assert folder_of(got.0, "site") == "/p/site" && folder_of(got.0, "/other/x") == "/other/x" && folder_of(got.0, "nope").is_empty() && base_name("/p/app/") == "app"
+
+    let mine: Vec<Thread> = [Thread { id: "a", title: "Fix", project: "/p/app", state: "working" }]
+    let busy = "{\"thread\":{\"threadId\":\"a\",\"status\":\"running\"},\"messages\":[{\"text\":\"Looking\"}]}\n"
+    assert read_watch(mut mine, busy).is_empty() && mine[0].said.is_empty()
+    let done = busy.replace("running", "completed").replace("Looking", "All fixed.")
+    let news = read_watch(mut mine, done)
+    assert news.len() == 1 && news[0].said == "All fixed." && mine[0].state == "done" && read_watch(mut mine, done).is_empty()
+}
+
+test "work for T3 Code starts only after a yes, and from the phone only when that is on" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.clock = "09:30:15"
+        s.projects = [Project { folder: "/p/app" }]
+        s.settings.phone = true
+        let a = answer("Ready when you are.")
+        a.threads = [Job { project: "app", message: "Fix the login." }, Job { project: "unknown", message: "x" }, Job { project: "app", thread: "made-up", message: "Go on." }]
+        accept(mut s, a)?
+        assert s.starts.len() == 2 && s.starts[0].project == "/p/app" && s.starts[1].thread.is_empty() && s.launch.is_empty() && s.error.contains("unknown")
+        let shown = cards(s)
+        assert shown.len() == 2 && !shown[0].here && shown[0].detail == "Fix the login."
+        decide(mut s, shown[0].id, true, .Phone)
+        assert s.launch.is_empty() && s.starts.len() == 2
+        // They still wait after a restart.
+        let again = load("/l", "2026-12-28")?
+        assert again.starts == s.starts
+        press(mut s, .PhoneStarts)
+        assert cards(s)[0].here
+        decide(mut s, shown[0].id, true, .Phone)
+        decide(mut s, shown[0].id, true, .Phone)
+        assert s.launch.len() == 1 && s.launch[0].message == "Fix the login." && s.starts.len() == 1
+        press(mut s, .Skip(0))
+        assert s.launch.len() == 1 && s.starts.is_empty()
+        // Turning the phone off turns off what depends on it.
+        press(mut s, .Phone)
+        assert !s.settings.phone_starts
+    }
+}
+
+test "a message from the phone is asked once, leaves the page alone, and is answered" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.tab = 1
+        let mail: Vec<Asked> = [Asked { id: "m1", text: "What is next?" }, Asked { id: "m2", text: "And then?" }]
+        take_mail(mut s, mail, [])
+        assert said(s).len() == 1 && s.ask && s.tab == 1 && from_phone(s) && answers(s, ["m1", "m2"]).is_empty()
+        s.ask = false
+        s.pa = Pa { on: true, todos: [linked("a", "Call")] }
+        s.todos = [linked("a", "Call")]
+        let a = answer("Edit the reel.")
+        a.drop_todos = ["Call"]
+        accept(mut s, a)?
+        let told = answers(s, ["m1", "m2"])
+        assert told.len() == 1 && told[0].to == "m1" && told[0].text == "Edit the reel." && told[0].cards.len() == 1 && told[0].cards[0].id == "todo:a"
+        // A yes on the phone deletes it, and a second one changes nothing.
+        take_mail(mut s, [], [Choice { card: "todo:a", choice: "yes" }, Choice { card: "todo:a", choice: "yes" }])
+        assert s.todos.is_empty() && s.pa.gone.len() == 1 && s.asks.is_empty()
+        // After a restart the same message is not asked again.
+        save(mut s)?
+        let again = load("/l", "2026-12-28")?
+        take_mail(mut again, mail, [])
+        assert said(again).len() == 3 && said(again)[2].id == "m2" && answers(again, ["m1"])[0].text == "Edit the reel."
+        // One that fails says so.
+        again.ask = false
+        again.error = "Usage limit"
+        assert answers(again, ["m2"])[0].text.contains("Usage limit")
+    }
+}
+
+test "notifications go to the phone only when it is on, and each once" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let s = load("/l", "2026-12-28")?
+        alert("/l", "Email", "Quiet.")?
+        assert !std.sys.Fs.exists(outbox_path("/l"))?
+        s.settings.phone = true
+        s.settings_changed = true
+        save(mut s)?
+        for n in ["One", "Two", "Three"] { alert("/l", "Email", n)? }
+        drop_alerts("/l", 2)?
+        assert std.sys.Fs.read_text(outbox_path("/l"))? == "{\"title\":\"Email\",\"text\":\"Three\"}\n"
+        assert ui.desktop.MemoryDesktopCtrl.notifications().len() == 4
+    }
+}
+
+test "conversations are listed by day, found by their words, and answered where they were asked" {
+    provide { std.sys.MemFs } {
+        // What was written before there were several conversations is the first one.
+        std.sys.Fs.make_dir_all("/l")?
+        std.sys.write_text("/l/chat.jsonl", "{\"who\":\"me\",\"day\":\"2026-12-01\",\"time\":\"09:00\",\"text\":\"Old words\",\"id\":\"\"}\n{\"who\":\"lyla\",\"day\":\"2026-12-01\",\"time\":\"09:01\",\"text\":\"Yes.\",\"id\":\"\"}\n")?
+        let s = load("/l", "2026-12-28")?
+        s.time = "09:30"
+        s.clock = "09:30:00"
+        assert s.chats.len() == 1 && s.chats[0].id == FIRST && lines_of(s, FIRST).len() == 2
+        press(mut s, .NewChat)
+        s.draft = "Plan my day"
+        press(mut s, .Send)
+        let new = s.here.clone()
+        assert s.chats.len() == 2 && new != FIRST && grouped(s) == [("Today", [1]), ("Last 30 days", [0])]
+        // Looking at the other one while she thinks does not move her answer.
+        press(mut s, .Chat(FIRST))
+        let a = answer("Done.")
+        a.title = "Planning"
+        accept(mut s, a)?
+        s.ask = false
+        assert lines_of(s, FIRST).len() == 2 && lines_of(s, new).len() == 2 && chat_name(s.chats[1]) == "Planning"
+        press(mut s, .Seek("old WORDS"))
+        assert grouped(s) == [("Last 30 days", [0])]
+        press(mut s, .Seek(""))
+        press(mut s, .Pin(FIRST))
+        assert grouped(s) == [("Pinned", [0]), ("Today", [1])]
+        // The first click on Delete only asks.
+        press(mut s, .Drop(new.clone()))
+        assert s.chats.len() == 2
+        press(mut s, .Drop(new.clone()))
+        save(mut s)?
+        let again = load("/l", "2026-12-28")?
+        assert again.chats == s.chats && again.chats.len() == 1 && again.chats[0].pinned
+        assert std.sys.Fs.list("/l/chats/old")?.len() == 1 && !std.sys.Fs.exists(chat_path("/l", new))?
+        press(mut again, .Drop(FIRST))
+        press(mut again, .Drop(FIRST))
+        save(mut again)?
+        assert load("/l", "2026-12-28")?.chats.is_empty() && std.sys.Fs.list("/l/chats/old")?.len() == 2
+    }
+}
+
+test "a note is written, renamed, and keeps what was added while it was open" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        press(mut s, .NewNote)
+        press(mut s, .Body("Buy film\nand tape"))
+        // Without a title the first line becomes one when the note is closed.
+        press(mut s, .Close)
+        write_sheets(mut s)?
+        refresh(mut s)?
+        assert std.sys.Fs.read_text("/l/notes/Buy film.md")?.trim() == "Buy film\nand tape" && s.notes.len() == 1
+        press(mut s, .Note("Buy film"))
+        press(mut s, .Title("Shopping"))
+        press(mut s, .Body("Buy film, tape"))
+        std.sys.write_text("/l/notes/Buy film.md", "Buy film\nand tape\n\nAnd milk\n")?
+        write_sheets(mut s)?
+        assert !std.sys.Fs.exists("/l/notes/Buy film.md")? && std.sys.Fs.read_text("/l/notes/Shopping.md")?.trim() == "Buy film, tape\n\nAnd milk"
+        // A text that was changed on both sides is kept twice.
+        press(mut s, .Body("Mine"))
+        std.sys.write_text("/l/notes/Shopping.md", "Theirs\n")?
+        write_sheets(mut s)?
+        assert std.sys.Fs.read_text("/l/notes/Shopping.md")?.trim() == "Mine" && std.sys.Fs.list("/l/notes/old")?.len() == 1 && !s.error.is_empty()
+        s.clock = "09:31:00"
+        press(mut s, .Shred)
+        assert s.sheet is .Some(_)
+        press(mut s, .Shred)
+        save(mut s)?
+        assert s.sheet is .None && !std.sys.Fs.exists("/l/notes/Shopping.md")? && std.sys.Fs.list("/l/notes/old")?.len() == 2
+    }
+}
+
+test "the journal counts days, colours them, and sends a mood without the place" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        press(mut s, .Write("2026-12-29"))
+        assert s.sheet is .None
+        for day in ["2026-12-28", "2026-12-27", "2026-12-25"] {
+            press(mut s, .Write(day.clone()))
+            press(mut s, .Body("Words"))
+        }
+        press(mut s, .Close)
+        write_sheets(mut s)?
+        refresh(mut s)?
+        assert s.days == ["2026-12-25", "2026-12-27", "2026-12-28"] && streak(s) == 2 && s.journal.len() == 3
+        press(mut s, .Write("2026-12-28"))
+        press(mut s, .Mood("Calm"))
+        assert mood_of(s, s.today) == "Calm"
+        let m = merge_days([Note { title: s.today.clone(), text: "Words" }], [], [], s.pa.picks)
+        assert m.ops == [Op.PutDay(PaDay { day: "2026-12-28", mood: .Some("Calm"), body: "Words" })]
+        press(mut s, .Mood("Calm"))
+        assert mood_of(s, s.today).is_empty()
+        // There is nothing before the first entry and after this month.
+        press(mut s, .Month(-1))
+        press(mut s, .Month(1))
+        assert month_of(s) == "2026-12"
+        // 1 December 2026 is a Tuesday.
+        let grid = month_grid("2026-12")
+        assert grid.len() == 32 && grid[0].is_empty() && grid[1] == "2026-12-01" && month_grid("2027-02").len() == 28
+    }
+}
+
+test "the notes and journal pages open what is clicked" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.notes = [Note { title: "Film", text: "**Buy** film\n\nsoon", at: "2026-12-12T08:00:00Z" }]
+        s.journal = [Page { title: "2026-12-05", text: "## 09:00\n\nGood." }]
+        s.days = ["2026-12-05"]
+        assert plain_text(s.notes[0].text, 100) == "Buy film soon" && day_month(day_here("2026-12-11T20:00:00.000Z", 19800)) == "12 Dec"
+        let w = ui.Scene.open<Msg>(256, 1280.0, 820.0)
+        let sh = ui.FakeShell {}
+        let page = ui.key("root").child("page")
+        s.tab = NOTES
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        w.input_with(mut s, .Activate { id: page.child("Notes").child("list").index(0) }, paint, update)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        assert s.sheet is .Some(x) && x.title == "Film" && w.rect_of(pen_ids()[3]) is .Some(_)
+        press(mut s, .Close)
+        press(mut s, .Show(JOURNAL))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        let column = page.child("Journal").child("center").child("column")
+        w.input_with(mut s, .Activate { id: column.child("entry 2026-12-05").child("head").child("edit") }, paint, update)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        assert s.sheet is .Some(x) && x.name == "2026-12-05" && w.rect_of(pen_ids()[4]) is .Some(_)
+    }
+}
+
+test "a new project is named for T3 Code, and a made-up folder fails before the yes" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        s.projects = [Project { folder: "/p/app" }]
+        let a = answer("Ready for your yes.")
+        a.threads = [Job { project: "Video Animation!", new: true, message: "Animate it." }, Job { project: "App", new: true, message: "Go." }, Job { project: "/Users/x/.t3/projects/made-up", message: "x" }]
+        accept(mut s, a)?
+        assert s.starts.len() == 2 && s.starts[0].project == "video-animation" && s.starts[0].new && s.starts[1].project == "/p/app" && !s.starts[1].new && s.error.contains("made-up")
+        assert job_title(s, s.starts[0]).contains("video-animation")
+        assert made_folder("lyla-folder /h/.t3/projects/v\n{\"threadId\":\"t\"}\n") == ("/h/.t3/projects/v", "{\"threadId\":\"t\"}") && made_folder("{}") == ("", "{}")
+    }
+}
+
+test "each program gets its own command, and what it prints reads like Claude's" {
+    let (claude, question) = asking(Brain {}, ["--tools", ""], "{}", "Be brief.", "Hi")
+    assert claude.args.contains("sonnet") && claude.args.contains("--json-schema") && question == "Hi"
+    let (codex, said) = asking(Brain { provider: "codex", model: "gpt-6.3-astra" }, ["--tools", ""], "{\"type\":\"object\"}", "Be brief.", "Hi")
+    assert codex.args[3] == "codex" && codex.args[5] == "gpt-6.3-astra" && !codex.args.contains("--tools") && said.contains("Be brief.") && !said.contains("JSON Schema")
+    let (_, gemini) = asking(Brain { provider: "gemini" }, [], "{\"type\":\"object\"}", "", "Hi")
+    assert gemini.contains("JSON Schema")
+    assert as_claude("codex", "{\"reply\":\"x\"}") == "{\"is_error\":false,\"structured_output\":{\"reply\":\"x\"}}"
+    assert as_claude("gemini", "{\"response\":\"Sure:\\n```json\\n{\\\"reply\\\":\\\"y\\\"}\\n```\"}") == "{\"is_error\":false,\"structured_output\":{\"reply\":\"y\"}}"
+    assert as_claude("cursor", "no json here").contains("\"is_error\":true") && as_claude("claude", "raw") == "raw"
+    // An agent on the web stays on Claude whatever the agents use.
+    let set = Settings { agents: Brain { provider: "codex" } }
+    assert agent_brain(set, Agent { name: "R", ask: "", source: "web" }).provider == "claude" && agent_brain(set, Agent { name: "P", ask: "", source: "you" }).provider == "codex"
+}
+
+test "the first talk ends when Lyla says so, and someone she remembers has met her" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        assert !s.settings.met
+        let a = answer("Nice to meet you.")
+        a.met = true
+        accept(mut s, a)?
+        assert s.settings.met && load("/l", "2026-12-28")?.settings.met
+        std.sys.Fs.make_dir_all("/m")?
+        write_whole(memory_path("/m"), "- Likes tea\n")?
+        assert load("/m", "2026-12-28")?.settings.met
+    }
+}
+
+test "an answer read aloud has no Markdown, links or code" {
+    assert aloud("## Today\n\n**Call** [Sam](https://example.com/sam) at `10`.\n```\ncode\n```\n| a | b |\nDone.") == "Today\n\nCall Sam at 10.\nDone."
+}

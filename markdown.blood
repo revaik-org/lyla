@@ -1,0 +1,474 @@
+/// Lyla's text as T3 Code shows it: the sizes, gaps and colours come from the chat styles of
+/// github.com/pingdotgg/t3code (MIT, Copyright (c) 2026 T3 Tools Inc.). Blood's `md` parses.
+namespace lyla
+
+/// The italic face. `main` gives it to the window under this number.
+pub const SLANT: u8 = 17
+
+priv const PROSE: f32 = 15.0
+priv const SMALL: f32 = 14.0
+priv const LINK: u32 = 0x51a2ff
+/// T3 mixes these from white at 3.5 and 10 percent.
+priv const CODE_BG: u32 = 0x161619
+priv const CHIP: u32 = 0x28282d
+
+/// A stretch of text in one style. A line break is a piece of its own, "\n".
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub bold: bool = false, pub slant: bool = false, pub struck: bool = false, pub code: bool = false, pub link: str = "" }
+
+/// What stands to the left of a block: a quote's bar, or the room of a list with or without its mark.
+@derive(Eq, Show)
+pub enum Lead { Bar, Room(bool), Mark(str) }
+
+@derive(Eq, Show)
+pub enum Body {
+    /// Level 0 is a paragraph.
+    Text { level: u64, pieces: Vec<Piece> }
+    Fence { lang: str, code: str }
+    Rule
+    /// The first row is the header. `right` holds the columns that align right.
+    Table { rows: Vec<Vec<Vec<Piece>>>, right: Vec<bool> }
+}
+
+@derive(Eq, Show)
+pub struct Part { pub lead: Vec<Lead>, pub gap: f32, pub body: Body }
+
+/// The parser's place in the document.
+priv struct Reader { parts: Vec<Part> = [], lead: Vec<Lead> = [], lists: Vec<(bool, u64, bool)> = [], gap: f32 = 0.0 }
+
+priv fn Reader.room(mut r: Reader, gap: f32) { r.gap = std.f32.max(r.gap, gap) }
+
+/// Adds a block. The gaps around blocks overlap, as margins do in a browser.
+priv fn Reader.add(mut r: Reader, move body: Body, before: f32, after: f32) {
+    r.room(before)
+    let gap = if r.parts.is_empty() { 0.0 } else { r.gap }
+    r.parts.push(Part { lead: r.lead.clone(), gap, body: move body })
+    r.gap = after
+    // Only the first block of a list item carries its mark.
+    for i in 0..r.lead.len() { if r.lead[i] is .Mark(m) { r.lead[i] = .Room(is_number(m)) } }
+}
+
+/// Leaves a list item. An empty one still shows its mark.
+priv fn Reader.end_item(mut r: Reader) {
+    if !r.lead.is_empty() && r.lead[r.lead.len() - 1] is .Mark(_) { r.add(.Text { level: 0, pieces: [] }, 0.0, 0.0) }
+    r.leave(1)
+}
+
+priv fn Reader.leave(mut r: Reader, count: u64) { r.lead.truncate(r.lead.len() - count) }
+
+priv fn is_number(mark: str) -> bool { mark.ends_with(".") }
+
+priv fn words_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn is_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
+
+pub fn parts_of(src: str) -> Vec<Part> {
+    let r = Reader {}
+    md.parse_events(src, .Gfm) { batch, mut inlines =>
+        for i in 0..batch.events.len() {
+            match batch.events[i] {
+                .Quote { count } => { r.room(10.4); for _n in 0..count { r.lead.push(.Bar) } }
+                .EndQuote { count } => { r.room(10.4); r.leave(count) }
+                .Item { kind, position, task } => {
+                    match position {
+                        .First { fit } => {
+                            let number = if kind is .Ordered { start } { start } else { 0 }
+                            r.lists.push((kind is .Ordered { .. }, number, fit is .Tight))
+                            r.room(10.4)
+                        }
+                        .Next => {
+                            let last = r.lists.len() - 1
+                            r.lists[last].1 += 1
+                            r.room(if r.lists[last].2 { 4.0 } else { 10.4 })
+                        }
+                    }
+                    let list = r.lists[r.lists.len() - 1]
+                    let depth = 0u64
+                    for l in r.lists { if !l.0 { depth += 1 } }
+                    r.lead.push(.Mark(match task {
+                        .Checked => "[x]"
+                        .Unchecked => "[ ]"
+                        .None => if list.0 { "${list.1}." } else if depth == 1 { "\u{2022}" } else if depth == 2 { "\u{25e6}" } else { "\u{25aa}" }
+                    }))
+                }
+                .EndItem => r.end_item()
+                .EndList { count, .. } => {
+                    for _n in 0..count { r.end_item(); r.lists.truncate(r.lists.len() - 1) }
+                    r.room(10.4)
+                }
+                .Heading { level, text } => {
+                    let pieces = pieces_of(text.slice(batch.text), mut inlines, false)
+                    r.add(.Text { level, pieces }, 20.0, 8.0)
+                }
+                .Para { text, .. } => {
+                    let pieces = pieces_of(text.slice(batch.text), mut inlines, false)
+                    let gap = if md.is_tight_para(batch.events, i) { 0.0 } else { 10.4 }
+                    r.add(.Text { level: 0, pieces }, gap, gap)
+                }
+                .Rule => r.add(.Rule, 20.0, 20.0)
+                .Code { info, text } => {
+                    let lang = words_of(info.slice(batch.text))
+                    r.add(.Fence { lang: if lang.is_empty() { "text" } else { lang }, code: words_of(text.slice(batch.text)) }, 10.4, 10.4)
+                }
+                // HTML shows as it was written. It never runs.
+                .Raw { text } => r.add(.Text { level: 0, pieces: [Piece { text: words_of(text.slice(batch.text)).trim() }] }, 10.4, 10.4)
+                .Table { text, layout } => {
+                    let right: Vec<bool> = []
+                    let head: Vec<Vec<Piece>> = []
+                    for c in layout.start..layout.end {
+                        right.push(batch.columns[c].align is .Right)
+                        head.push(pieces_of(batch.columns[c].cell.slice(batch.text), mut inlines, true))
+                    }
+                    let rows: Vec<Vec<Vec<Piece>>> = [move head]
+                    for line in words_of(text.slice(batch.text)[layout.body..]).lines() {
+                        let raw = std.bytes.of_str(line)
+                        let cells: Vec<md.Span> = []
+                        md.split_table_row(raw.view_of(), mut cells)
+                        let row: Vec<Vec<Piece>> = []
+                        for c in 0..right.len() { row.push(if c < cells.len() { pieces_of(cells[c].slice(raw.view_of()), mut inlines, true) } else { [] }) }
+                        rows.push(move row)
+                    }
+                    r.add(.Table { rows, right }, 10.4, 10.4)
+                }
+            }
+        }
+    }
+    r.parts
+}
+
+/// The text of one block, cut where its style changes. `cell` reads it as part of a table.
+priv fn pieces_of(text: [u8], mut inlines: md.Inlines, cell: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let now = Piece { text: "" }
+    if cell { inlines.parse_cell(text) { x => piece(mut out, mut now, x) } } else { inlines.parse(text) { x => piece(mut out, mut now, x) } }
+    out
+}
+
+priv fn piece(mut out: Vec<Piece>, mut now: Piece, x: md.Inline) {
+    match x {
+        .Text { text } => out.push(Piece { text: words_of(text), ..now.clone() })
+        .Code { text } => out.push(Piece { text: words_of(text), code: true, ..now.clone() })
+        .Html { text } => {
+            let tag = words_of(text)
+            out.push(Piece { text: if tag.starts_with("<br") { "\n" } else { tag }, ..now.clone() })
+        }
+        .Autolink { text, .. } => {
+            let shown = words_of(text)
+            let url = if shown.starts_with("www.") { "https://$shown" } else { shown.clone() }
+            out.push(Piece { text: shown, link: if is_web(url) { url } else { "" }, ..now.clone() })
+        }
+        .Open { tag } => match tag { .Strong => now.bold = true, .Em => now.slant = true, .Del => now.struck = true }
+        .Close { tag } => match tag { .Strong => now.bold = false, .Em => now.slant = false, .Del => now.struck = false }
+        .Link { dest, .. } => { let url = words_of(dest); if is_web(url) { now.link = move url } }
+        // A picture shows as a link to it, under its description.
+        .Image { dest, .. } => { let url = words_of(dest); if now.link.is_empty() && is_web(url) { now.link = move url } }
+        .EndLink => now.link = ""
+        .EndImage => now.link = ""
+        .Break { .. } => out.push(Piece { text: "\n" })
+    }
+}
+
+/// The first line of `text` as it reads, without the Markdown.
+pub fn first_line(text: str) -> str {
+    let out = ""
+    for p in parts_of(text) {
+        if p.body is .Text { pieces, .. } {
+            for x in pieces { if x.text == "\n" { break }; out = "$out${x.text}" }
+            break
+        }
+    }
+    out
+}
+
+/// Where the links in `text` lead, in order.
+pub fn links_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in parts_of(text) {
+        match p.body {
+            .Text { pieces, .. } => for x in pieces { if !x.link.is_empty() { out.push(x.link.clone()) } }
+            .Table { rows, .. } => for row in rows { for cell in row { for x in cell { if !x.link.is_empty() { out.push(x.link.clone()) } } } }
+            _ => {}
+        }
+    }
+    out
+}
+
+// ---- Laying it out
+
+/// A stretch of one piece on one line, `before` points after the one to its left.
+priv struct Bit { piece: u64, text: str, before: f32 }
+
+/// How wide `text` runs. It adds up single characters, because Blood keeps only about a thousand
+/// measured texts, and a long thread has more words than that.
+priv fn wide(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
+    let sum = 0.0f32
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        let n = if b < 128 { 1u64 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+        sum += v.measure_text(text[i..i + n], font)
+        i += n
+    }
+    sum
+}
+
+priv fn space_of(mut v: ui.View<Msg>, font: ui.Font) -> f32 { v.measure_text("a a", font) - 2.0 * v.measure_text("a", font) }
+
+/// `text` cut into runs that each fit in `w`, for an address or a line of code that is too long.
+priv fn chop(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = 0u64
+    let used = 0.0f32
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        let n = if b < 128 { 1u64 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+        let one = v.measure_text(text[i..i + n], font)
+        if used + one > w && i > from { out.push(text[from..i].clone()); from = i; used = 0.0 }
+        used += one
+        i += n
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// How a piece looks in text of `size` and `face`.
+priv fn look(p: Piece, size: f32, face: u8, color: u32) -> ui.Style {
+    let font = if p.code { ui.Font.sized(size * 0.85, ui.FACE_MONO) }
+        else if p.bold { ui.Font.sized(size, ui.FACE_BOLD) }
+        // shortcut: bold and italic together show as bold, add a bold italic face if that matters.
+        else if p.slant { ui.Font { explicit_face: true, ..ui.Font.sized(size, SLANT) } }
+        else { ui.Font.sized(size, face) }
+    ui.Style { font, color: .Some(ink(if !p.link.is_empty() { LINK } else if p.struck { MUTED } else { color })) }
+}
+
+/// Fills lines of width `w` with whole words.
+priv fn flow(mut v: ui.View<Msg>, pieces: Vec<Piece>, size: f32, face: u8, w: f32) -> Vec<Vec<Bit>> {
+    let lines: Vec<Vec<Bit>> = []
+    let line: Vec<Bit> = []
+    let used = 0.0f32
+    // One word can hold several pieces: "**this**," has two.
+    let word: Vec<Bit> = []
+    let word_w = 0.0f32
+    let spaced = false
+    let space = space_of(mut v, ui.Font.sized(size, face))
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        if p.text == "\n" {
+            place(mut lines, mut line, mut used, mut word, mut word_w, spaced, space, w)
+            lines.push(std.mem.take(mut line))
+            used = 0.0
+            spaced = false
+            continue
+        }
+        let font = look(p, size, face, TEXT).font
+        let parts = p.text.replace("\n", " ").split(" ")
+        for k in 0..parts.len() {
+            if k > 0 { place(mut lines, mut line, mut used, mut word, mut word_w, spaced, space, w); spaced = true }
+            if p.code && (k == 0 || k + 1 == parts.len()) { word_w += if parts.len() == 1 { 9.0 } else { 4.5 } }
+            if parts[k].is_empty() { continue }
+            let cuts = chop(mut v, parts[k], font, w - 12.0)
+            for c in 0..cuts.len() {
+                if c > 0 { place(mut lines, mut line, mut used, mut word, mut word_w, spaced, space, w); spaced = false }
+                word_w += wide(mut v, cuts[c], font)
+                word.push(Bit { piece: i, text: cuts[c].clone(), before: 0.0 })
+            }
+        }
+    }
+    place(mut lines, mut line, mut used, mut word, mut word_w, spaced, space, w)
+    if !line.is_empty() || lines.is_empty() { lines.push(move line) }
+    lines
+}
+
+/// Puts one word on the line, or on a new one when it does not fit.
+priv fn place(mut lines: Vec<Vec<Bit>>, mut line: Vec<Bit>, mut used: f32, mut word: Vec<Bit>, mut word_w: f32, spaced: bool, space: f32, w: f32) {
+    if word.is_empty() { return }
+    if !line.is_empty() && used + space + word_w > w - 2.0 { lines.push(std.mem.take(mut line)); used = 0.0 }
+    let gap = spaced && !line.is_empty()
+    if gap { used += space }
+    used += word_w
+    for k in 0..word.len() {
+        let apart = k == 0 && gap
+        let last = line.len()
+        if last > 0 && line[last - 1].piece == word[k].piece { line[last - 1].text = "${line[last - 1].text}${if apart { " " } else { "" }}${word[k].text}" }
+        else { line.push(Bit { piece: word[k].piece, text: word[k].text.clone(), before: if apart { space } else { 0.0 } }) }
+    }
+    word = []
+    word_w = 0.0
+}
+
+/// How wide a table column wants to be, and the least it can be.
+priv fn column_width(mut v: ui.View<Msg>, rows: Vec<Vec<Vec<Piece>>>, c: u64) -> (f32, f32) {
+    let most = 0.0f32
+    let least = 0.0f32
+    for r in 0..rows.len() {
+        let line = 0.0f32
+        for p in rows[r][c] {
+            let font = look(p, SMALL, if r == 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, TEXT).font
+            for word in p.text.split(" ") {
+                let one = wide(mut v, word, font) + if p.code { 9.0 } else { 0.0 }
+                line += one + 4.5
+                least = std.f32.max(least, one)
+            }
+        }
+        most = std.f32.max(most, line)
+    }
+    (std.f32.min(most, 384.0) + 24.0, std.f32.min(least, 160.0) + 24.0)
+}
+
+/// Column widths that fill `w`: the least each needs, and the rest by how much more it wants.
+priv fn share(columns: Vec<(f32, f32)>, w: f32) -> Vec<f32> {
+    let most = 0.0f32
+    let least = 0.0f32
+    for c in columns { most += c.0; least += c.1 }
+    let out: Vec<f32> = []
+    for c in columns {
+        out.push(if least >= w { w * c.1 / least } else if most <= w { w * c.0 / most } else { c.1 + (w - least) * (c.0 - c.1) / (most - least) })
+    }
+    out
+}
+
+// ---- Drawing it
+
+/// Draws `text` as Markdown, `w` points wide.
+priv fn markdown(mut v: ui.View<Msg>, text: str, w: f32, copied: str) {
+    let parts = parts_of(text)
+    v.col("markdown", ui.Box { w: .Fixed(w) }) { mut v =>
+        for i in 0..parts.len() {
+            let p = parts[i]
+            // A quote's bar runs on through the gap to its next block.
+            let joined = i > 0 && !p.lead.is_empty() && p.lead[0] is .Bar && !parts[i - 1].lead.is_empty() && parts[i - 1].lead[0] is .Bar
+            v.col_ix(i, ui.Box {}) { mut v =>
+                if !joined && p.gap > 0.0 { v.spacer("gap", .Fill, .Fixed(p.gap)) }
+                v.row("part", ui.Box {}) { mut v =>
+                    let left = w
+                    for k in 0..p.lead.len() { left -= lead(mut v, k, p.lead[k], if joined { p.gap } else { 0.0 }) }
+                    v.col("body", ui.Box { w: .Fixed(left), pad: ui.Insets { left: 0.0, top: if joined { p.gap } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v => body(mut v, p.body, left, copied) }
+                }
+            }
+        }
+    }
+}
+
+/// Draws one lead and says how wide it is. Its mark keeps level with the text, `down` points below.
+priv fn lead(mut v: ui.View<Msg>, k: u64, l: Lead, down: f32) -> f32 {
+    match l {
+        .Bar => {
+            let st = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(ink(BG), ink(TEXT), 0.35)) })
+            v.row_at("lead", k, ui.Box { w: .Fixed(14.8), h: .Fill }) { mut v => v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: st }) }
+            14.8
+        }
+        .Room(number) => { let w = if number { 26.0 } else { 20.0 }; v.row_at("lead", k, ui.Box { w: .Fixed(w) }) { mut v => v.spacer("room", .Fixed(w), .Fixed(1.0)) }; w }
+        .Mark(m) => {
+            let w = if is_number(m) { 26.0 } else { 20.0 }
+            let st = v.style(ui.Style { font: ui.Font { tabular_digits: true, ..ui.Font.sized(PROSE, ui.FACE_REGULAR) }, color: .Some(ink(TEXT)) })
+            v.row_at("lead", k, ui.Box { w: .Fixed(w), justify: if is_number(m) { .End } else { .Start }, pad: ui.Insets { left: if m.starts_with("[") { 0.0 } else { 5.0 }, top: down + 3.0, right: if is_number(m) { 5.0 } else { 0.0 }, bottom: 0.0 } }) { mut v =>
+                if m.starts_with("[") {
+                    v.describe_image(if m == "[x]" { "Done" } else { "Not done" })
+                    v.system_symbol("box", if m == "[x]" { "checkmark.square.fill" } else { "square" }, 16.0, 14.0, 0, .Color { color: ink(if m == "[x]" { ORANGE } else { MUTED }) })
+                } else if is_number(m) { v.text("mark", m, st) } else {
+                    let color: Option<ui.Color> = .Some(ink(TEXT))
+                    let hollow = m == "\u{25e6}"
+                    let dot = v.style(ui.Style { radius: if m == "\u{25aa}" { 0.0 } else { 2.5 }, bg: if hollow { .None } else { color }, border: color, border_w: if hollow { 1.0 } else { 0.0 } })
+                    v.col("mark", ui.Box { w: .Hug, pad: ui.Insets.xy(1.0, 7.0) }) { mut v => v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: dot }) }
+                }
+            }
+            w
+        }
+    }
+}
+
+priv fn body(mut v: ui.View<Msg>, b: Body, w: f32, copied: str) {
+    match b {
+        .Text { level, pieces } => match level {
+            0 => text_lines(mut v, pieces, PROSE, ui.FACE_REGULAR, TEXT, w, 6.4, false)
+            1 => text_lines(mut v, pieces, 20.0, ui.FACE_SEMIBOLD, TEXT, w, 2.0, false)
+            2 => text_lines(mut v, pieces, 18.0, ui.FACE_SEMIBOLD, TEXT, w, 2.0, false)
+            3 => text_lines(mut v, pieces, 16.0, ui.FACE_SEMIBOLD, TEXT, w, 2.0, false)
+            _ => text_lines(mut v, pieces, SMALL, ui.FACE_SEMIBOLD, if level == 6 { MUTED } else { TEXT }, w, 2.0, false)
+        }
+        .Fence { lang, code } => fence(mut v, lang, code, w, copied)
+        .Rule => { let st = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(ink(BG), ink(MUTED), 0.6)) }); v.rect("rule", ui.Box { h: .Fixed(1.0), style: st }) }
+        .Table { rows, right } => table(mut v, rows, right, w)
+    }
+}
+
+/// Lines of mixed text, `gap` points apart, with half of that above and below as a browser has.
+priv fn text_lines(mut v: ui.View<Msg>, pieces: Vec<Piece>, size: f32, face: u8, color: u32, w: f32, gap: f32, right: bool) {
+    let lines = flow(mut v, pieces, size, face, w)
+    v.col("text", ui.Box { gap, pad: ui.Insets.xy(0.0, gap / 2.0) }) { mut v =>
+        for i in 0..lines.len() {
+            v.row_ix(i, ui.Box { align: .Baseline, justify: if right { .End } else { .Start } }) { mut v =>
+                if lines[i].is_empty() { let st = v.style(words(size, color)); v.text("empty", " ", st) }
+                for k in 0..lines[i].len() { bit(mut v, k, lines[i][k], pieces[lines[i][k].piece], look(pieces[lines[i][k].piece], size, face, color)) }
+            }
+        }
+    }
+}
+
+priv fn bit(mut v: ui.View<Msg>, k: u64, b: Bit, p: Piece, style: ui.Style) {
+    if b.before > 0.0 { v.row_at("space", k, ui.Box { w: .Fixed(b.before) }) { mut v => v.spacer("space", .Fixed(b.before), .Fixed(1.0)) } }
+    let st = v.style(style)
+    let chip = v.style(ui.Style { pad: ui.Insets.xy(4.5, 1.0), radius: 4.0, bg: .Some(ink(CHIP)) })
+    let linked = v.style(ui.Style { hover_color: .Some(ink(TEXT)), ..style })
+    v.row_ix(k, ui.Box { w: .Hug, align: .Baseline, style: if p.code { chip } else { ui.StyleId.none() } }) { mut v =>
+        if !p.link.is_empty() {
+            v.on_click(.Open(p.link.clone()))
+            v.describe_click_label(b.text)
+        }
+        if p.struck {
+            let line = v.style(ui.Style { bg: .Some(ink(MUTED)) })
+            v.stack("struck", ui.Box { w: .Hug }) { mut v =>
+                v.text("text", b.text, st)
+                v.col("over", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: line }) }
+            }
+        } else { v.text("text", b.text, if p.link.is_empty() { st } else { linked }) }
+    }
+}
+
+priv fn fence(mut v: ui.View<Msg>, lang: str, code: str, w: f32, copied: str) {
+    let box_st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(CODE_BG)) })
+    let label = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(ink(MUTED)) })
+    let mono = ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(TEXT)) }
+    v.col("fence", ui.Box { style: box_st }) { mut v =>
+        v.row("head", ui.Box { align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 12.0, top: 6.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+            v.text("lang", lang, label)
+            copy_button(mut v, code, copied, "Copy code")
+        }
+        let lines: Vec<str> = []
+        for l in code.trim_end().split("\n") { for cut in chop(mut v, l, mono.font, w - 32.0) { lines.push(if cut.is_empty() { " " } else { cut.clone() }) } }
+        v.col("code", ui.Box { pad: ui.Insets { left: 14.4, top: 6.0, right: 14.4, bottom: 12.8 } }) { mut v => stacked(mut v, "lines", lines, mono, w - 28.8, 2.5) }
+    }
+}
+
+/// The small copy icon. It turns into a check for a moment.
+priv fn copy_button(mut v: ui.View<Msg>, text: str, copied: str, label: str) {
+    let st = v.style(ui.Style { pad: ui.Insets.all(5.0), radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(RAISED)) })
+    v.row("copy", ui.Box { w: .Hug, style: st }) { mut v =>
+        v.on_click(.Copy(text.clone()))
+        v.describe_click_label(label)
+        v.system_symbol("icon", if copied == text { "checkmark" } else { "square.on.square" }, 14.0, 11.5, 0, .Color { color: ink(MUTED) })
+    }
+}
+
+priv fn table(mut v: ui.View<Msg>, rows: Vec<Vec<Vec<Piece>>>, right: Vec<bool>, w: f32) {
+    let line = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(ink(BG), ink(0xffffff), 0.08)) })
+    let wanted: Vec<(f32, f32)> = []
+    for c in 0..right.len() { wanted.push(column_width(mut v, rows, c)) }
+    let widths = share(wanted, w)
+    v.col("table", ui.Box {}) { mut v =>
+        for r in 0..rows.len() {
+            v.col_ix(r, ui.Box {}) { mut v =>
+                v.row("cells", ui.Box {}) { mut v =>
+                    for c in 0..right.len() {
+                        let pad = ui.Insets { left: if c == 0 { 0.0 } else { 12.0 }, top: if r == 0 { 8.8 } else { 7.2 }, right: if c + 1 == right.len() { 5.6 } else { 12.0 }, bottom: if r == 0 { 8.8 } else { 7.2 } }
+                        v.col_ix(c, ui.Box { w: .Fixed(widths[c]), pad }) { mut v =>
+                            text_lines(mut v, rows[r][c], SMALL, if r == 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, TEXT, widths[c] - pad.left - pad.right, 4.0, right[c])
+                        }
+                    }
+                }
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+            }
+        }
+    }
+}

@@ -1,0 +1,1068 @@
+/// Lyla's window. Talk is the home screen: the orb and what is coming up. The dock leads to it and to
+/// the pages she keeps. The chat is in chat.blood, and Notes and Journal are in pages.blood.
+namespace lyla
+
+/// Headings use Apple's serif, New York. `main` gives it to the window under this number.
+pub const SERIF: u8 = 16
+
+priv fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+pub const BG: u32 = 0x0a0a0c
+priv const CARD: u32 = 0x121215
+priv const RAISED: u32 = 0x1b1b20
+priv const PICKED: u32 = 0x2a2a31
+priv const TEXT: u32 = 0xf3f1ec
+priv const MUTED: u32 = 0xa09d96
+priv const ORANGE: u32 = 0xff6b2c
+priv const TINT: u32 = 0xffb596
+priv const PINK: u32 = 0xf29bb8
+/// For words that delete something.
+priv const RED: u32 = 0xff6b62
+/// The bubble of the owner's messages.
+priv const BUBBLE: u32 = 0x25252b
+/// T3 Code's chat column.
+priv const LANE: f32 = 736.0
+
+/// One for each of `TABS`.
+priv const ICONS: [str; 5] = ["mic", "bubble.left", "sparkles", "note.text", "pencil"]
+/// The two colours of an agent's face, top and bottom.
+priv const FACES: [(u32, u32); 8] = [(0xff8a55, 0xf2566b), (0xf29bb8, 0xb45cd6), (0x6fb1ff, 0x3a62ee), (0xffc861, 0xf0803c), (0x7fdcb4, 0x2b9d8f), (0xb9a5ff, 0x6a55e0), (0x8fe0ef, 0x2f86c9), (0xe6d3b3, 0xa8835a)]
+
+/// A thin light edge, `light` of the way from the card colour to white.
+priv fn edge(light: f32) -> Option<ui.Color> { .Some(ui.Color.mix_srgb(ink(CARD), ink(0xffffff), light)) }
+
+/// Each conversation keeps its own place, so it has its own name.
+pub fn talk_id(agent: str) -> ui.Id { ui.key("root").child("page").child("Agents").child("sides").child("open").child("talk").child("thread $agent") }
+
+// `line_height` stays unset: on the Mac, Blood 0.0.25 makes room for it but draws the lines without it.
+priv fn words(size: f32, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(ink(color)) }
+}
+priv fn strong(size: f32) -> ui.Style { ui.Style { font: ui.Font.sized(size, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) } }
+priv fn serif(size: f32) -> ui.Style { ui.Style { font: ui.Font { explicit_face: true, ..ui.Font.sized(size, SERIF) }, color: .Some(ink(TEXT)) } }
+priv fn centred(s: ui.Style) -> ui.Style {
+    ui.Style { text_align: .Some(.Center), font: ui.Font { align: .Center, ..s.font }, ..s }
+}
+/// The open side of a page with a sidebar, as in the chat.
+priv fn panel() -> ui.Style { ui.Style { bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.05), radii: .Some(ui.CornerRadii { tl: 12.0 }) } }
+
+/// The top of a sidebar: its name next to the window's three buttons, and maybe one button.
+priv fn rail_head(mut v: ui.View<Msg>, name: str, body: (mut ui.View<Msg>) -> ()) {
+    let st = v.style(serif(19.0))
+    v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 82.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("heading", name, st)
+        v.describe_heading()
+        body(mut v)
+    }
+    v.spacer("under_head", .Fill, .Fixed(8.0))
+}
+
+/// What fits in the panel of a page with a sidebar, at most `most`.
+priv fn inside(room: f32, most: f32) -> f32 { std.f32.min(room - 64.0, most) }
+
+priv fn card() -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(20.0, 16.0), radius: 18.0, corners: .Squircle, bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.08) }
+}
+
+pub fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    v.key(.Space, ui.Mods {}, .Talk)
+    v.key(.Escape, ui.Mods {}, .Hush)
+    let root = v.style(ui.Style { bg: .Some(ink(BG)) })
+    let size = ui.Size { w: v.width(), h: v.height() }
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        if s.art is .Some(art) {
+            if s.tab == 0 { v.image("glow", size, art.glow) }
+            if s.tab == NOTES || s.tab == JOURNAL { v.image("veil", ui.Size { w: size.w, h: 300.0 }, if s.tab == NOTES { art.mint } else { art.warm }) }
+        }
+        v.col("page", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            match s.tab {
+                NOTES => notes_page(s, mut v)
+                JOURNAL => journal_page(s, mut v)
+                CHAT => chat_page(s, mut v)
+                AGENTS => agents_page(s, mut v)
+                SETTINGS => settings_page(s, mut v)
+                _ => talk_page(s, mut v)
+            }
+            // Chat, Agents and Settings have a sidebar, with the dock at its end and the error in their panel.
+            let sided = s.tab == CHAT || s.tab == AGENTS || s.tab == SETTINGS
+            if s.tab != 0 && !sided && !s.error.is_empty() { problem(s, mut v) }
+            if !sided { dock(s, mut v, false) }
+        }
+    }
+}
+
+/// The way to every page. `small` has only the symbols.
+priv fn dock(s: State, mut v: ui.View<Msg>, small: bool) {
+    let bar = v.style(if small { ui.Style {} } else { ui.Style { pad: ui.Insets.all(6.0), radius: 16.0, corners: .Squircle, bg: .Some(ink(RAISED)), border_w: 1.0, border: edge(0.1) } })
+    v.row("dock", ui.Box { w: if small { .Fill } else { .Hug }, gap: 2.0, justify: if small { .SpaceBetween } else { .Start }, style: bar }) { mut v =>
+        for i in 0..TABS.len() { spot(mut v, TABS[i], ICONS[i], s.tab == i, small, i == AGENTS && s.agents.any({ a => unread(s, a) }), .Show(i)) }
+        spot(mut v, "Settings", "gearshape", s.tab == SETTINGS, true, false, .Settings(0))
+    }
+    v.spacer("under_dock", .Fill, .Fixed(if small { 12.0 } else { 18.0 }))
+}
+
+priv fn spot(mut v: ui.View<Msg>, name: str, icon: str, on: bool, small: bool, news: bool, move msg: Msg) {
+    let color = if on { TEXT } else { MUTED }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(if small { 9.0 } else { 14.0 }, 8.0), radius: 11.0, bg: .Some(if on { ink(PICKED) } else { ui.Color.clear() }), hover_bg: .Some(ink(PICKED)) })
+    let label = v.style(words(14.0, color))
+    v.row(name, ui.Box { w: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(name)
+        v.system_symbol("icon", icon, 18.0, 15.0, 0, .Color { color: ink(color) })
+        if !small { v.text("label", name, label) }
+        if news && !on { dot(mut v, "Something new") }
+    }
+}
+
+/// A small orange dot for something the owner has not seen.
+priv fn dot(mut v: ui.View<Msg>, label: str) {
+    let st = v.style(ui.Style { corners: .Capsule, radius: 3.5, bg: .Some(ink(ORANGE)) })
+    v.col("dot", ui.Box { w: .Fixed(7.0) }) { mut v => v.rect("spot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: st }); v.describe_image(label) }
+}
+
+// ---- Talk
+
+/// The orb and the words under it. The text box and the cards below keep their place.
+priv fn talk_page(s: State, mut v: ui.View<Msg>) {
+    let fits = std.f32.clamp((v.height() - 490.0) / 330.0, 0.6, 1.15)
+    let wide = std.f32.min(v.width() - 60.0, 1010.0)
+    let column = std.f32.min(wide, 780.0)
+    let muted = v.style(centred(words(14.0, MUTED)))
+    v.col("Talk", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.spacer("above", .Fill, .Fixed(40.0))
+        v.text_box("now", "${s.heading}, ${s.time}", .Fixed(500.0), .Hug, muted)
+        light(s, mut v, fits)
+        if s.hearing != .Off { spoken(s, mut v, column) } else {
+            let line = centred(serif(36.0))
+            let lines = wrap(mut v, greeting(s), line.font, column)
+            stacked(mut v, "greeting", lines, line, column, 4.0)
+        }
+        v.spacer("middle", .Fill, .Fill)
+        if !s.error.is_empty() { problem(s, mut v); v.spacer("after_error", .Fill, .Fixed(12.0)) }
+        if s.hearing != .Off {
+            v.col("hint", ui.Box { h: .Fixed(46.0), align: .Center, justify: .Center }) { mut v =>
+                v.text_box("text", hint(s), .Fixed(560.0), .Hug, muted)
+            }
+        } else { composer(s, mut v, 640.0, false) }
+        v.spacer("over_cards", .Fill, .Fixed(18.0))
+        ahead(s, mut v, wide)
+        v.spacer("over_dock", .Fill, .Fixed(16.0))
+    }
+}
+
+priv fn hint(s: State) -> str {
+    if s.awake { "Stop talking and I'll answer, or press Space to send now. Esc cancels." } else { "The first time takes up to a minute." }
+}
+
+/// Your words, large, while you say them. The last lines show.
+priv fn spoken(s: State, mut v: ui.View<Msg>, w: f32) {
+    v.col("pulse", ui.Box { h: .Fixed(34.0), align: .Center, justify: .Center }) { mut v =>
+        if s.hearing == .On && !s.levels.is_empty() { wave(s, mut v) }
+    }
+    v.spacer("under_pulse", .Fill, .Fixed(10.0))
+    let line = centred(serif(30.0))
+    if s.heard.is_empty() {
+        let quiet = v.style(ui.Style { color: .Some(ink(MUTED)), ..line })
+        v.text_box("quiet", quiet_line(s), .Fixed(w), .Hug, quiet)
+        return
+    }
+    let all = wrap(mut v, s.heard, line.font, w)
+    let from = if all.len() > 3 { all.len() - 3 } else { 0 }
+    stacked(mut v, "spoken", all.slice(from, all.len()), line, w, 4.0)
+}
+
+/// What stands where your words will be.
+priv fn quiet_line(s: State) -> str {
+    if !s.awake { "Waking up..." } else if s.levels.is_empty() { "One moment..." } else { "I'm listening." }
+}
+
+/// What the answer changed, as T3 Code lists the work behind a reply. Each line opens its page.
+priv fn deeds(s: State, mut v: ui.View<Msg>, w: f32) {
+    let row = v.style(ui.Style { pad: ui.Insets.xy(6.0, 4.0), radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(RAISED)) })
+    let st = v.style(ui.Style { hover_color: .Some(ink(TEXT)), ..words(14.0, MUTED) })
+    v.col("deeds", ui.Box { w: .Fixed(w), pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        for i in 0..s.deeds.len() {
+            let d = s.deeds[i]
+            let what = if d.tab == CHAT || d.text.contains(": ") { d.text.clone() } else { "${if d.agent.is_empty() { TABS[d.tab] } else { d.agent }}: ${d.text}" }
+            let line = fit(mut v, what, words(14.0, MUTED).font, w - 50.0)
+            v.row_ix(i, ui.Box { gap: 8.0, align: .Center, style: row }) { mut v =>
+                v.on_click(if d.tab == CHAT { .Settings(MEMORY) } else if d.agent.is_empty() { .Show(d.tab) } else { .Meet(d.agent.clone()) })
+                v.describe_click_label(what)
+                v.system_symbol("icon", match agent_at(s, d.agent) { .Some(i) => s.agents[i].icon, .None => ICONS[d.tab] }, 16.0, 13.0, 0, .Color { color: ink(MUTED) })
+                v.text_box("what", line, .Fill, .Hug, st)
+            }
+        }
+    }
+}
+
+/// Text cut into the lines it takes at width `w`, so they can be spaced and the last ones kept.
+priv fn wrap(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let space = space_of(mut v, font)
+    for part in text.lines() {
+        let line = ""
+        let used = 0.0f32
+        for word in part.split(" ") {
+            for cut in chop(mut v, word, font, w - 12.0) {
+                let long = wide(mut v, cut, font)
+                // A little room, or the text box breaks a line that only just fits.
+                if !line.is_empty() && used + space + long > w - 6.0 {
+                    out.push(move line)
+                    line = cut.clone()
+                    used = long
+                } else if line.is_empty() { line = cut.clone(); used = long } else { line = "$line $cut"; used += space + long }
+            }
+        }
+        if !line.is_empty() { out.push(move line) }
+    }
+    out
+}
+
+priv fn stacked(mut v: ui.View<Msg>, key: str, lines: Vec<str>, style: ui.Style, w: f32, gap: f32) {
+    let st = v.style(style)
+    v.col(key, ui.Box { w: .Fixed(w), gap }) { mut v =>
+        for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => v.text_box("line", lines[i], .Fixed(w), .Hug, st) } }
+    }
+}
+
+/// The orb. It grows with your voice, and breathes slowly while she thinks.
+priv fn light(s: State, mut v: ui.View<Msg>, size: f32) {
+    let loud = if s.hearing == .On && !s.levels.is_empty() { s.levels[s.levels.len() - 1] } else { 0.0 }
+    let voice = v.spring("voice", loud, motion.SETTLE)
+    let breath = v.spring("breath", if s.busy && (s.beat / 8) % 2 == 0 { 1.0 } else { 0.0 }, motion.DRIFT)
+    let grown = v.spring("size", size, motion.REFLOW)
+    let full = 214.0 * grown * (1.0 + 0.07 * voice - 0.07 * breath)
+    let rings: [(f32, f32); 2] = [(full + (68.0 + 60.0 * voice) * grown, 0.012), (full + (28.0 + 30.0 * voice) * grown, 0.03)]
+    v.stack("light", ui.Box { w: .Fixed(360.0 * grown), h: .Fixed(318.0 * grown) }) { mut v =>
+        if s.art is .Some(art) {
+            let faint = v.style(ui.Style { opacity: 0.75 + 0.25 * voice })
+            middle(mut v, "aura") { mut v => v.image_styled("image", ui.Size { w: 360.0 * grown, h: 360.0 * grown }, art.aura, faint) }
+        }
+        for i in 0..if s.art is .Some(_) { rings.len() } else { 0 } {
+            let ring = v.style(ui.Style { corners: .Capsule, radius: rings[i].0 / 2.0, bg: .Some(ui.Color.from_rgb(ORANGE, rings[i].1)) })
+            middle(mut v, if i == 0 { "outer" } else { "inner" }) { mut v => v.rect("ring", ui.Box { w: .Fixed(rings[i].0), h: .Fixed(rings[i].0), style: ring }) }
+        }
+        middle(mut v, "orb") { mut v =>
+            v.stack("button", ui.Box { w: .Fixed(full), h: .Fixed(full) }) { mut v =>
+                v.on_click(.Talk)
+                v.describe_click_label(if s.hearing == .On { "Send what I said" } else { "Talk to Lyla" })
+                if s.art is .Some(art) { v.image("image", ui.Size { w: full, h: full }, art.orb) }
+            }
+        }
+    }
+}
+
+/// Centres one thing in a stack.
+priv fn middle(mut v: ui.View<Msg>, key: str, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => body(mut v) }
+}
+
+/// The last second and a half of your voice.
+priv fn wave(s: State, mut v: ui.View<Msg>) {
+    v.row("wave", ui.Box { w: .Fixed(178.0), h: .Fixed(30.0), gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+        for i in 0..s.levels.len() {
+            let bar = v.style(ui.Style { corners: .Capsule, radius: 1.5, gradient: .Some(ui.Gradient { from: ink(0xff8a55), to: ink(PINK), vertical: true }) })
+            v.col_ix(i, ui.Box { w: .Fixed(3.0) }) { mut v => v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(4.0 + 24.0 * s.levels[i]), style: bar }) }
+        }
+    }
+}
+
+/// A round button. One that has nothing to do yet is dimmed.
+priv fn round(mut v: ui.View<Msg>, key: str, icon: str, label: str, ready: bool, move msg: Msg) {
+    let st = v.style(ui.Style { corners: .Capsule, radius: 16.0, opacity: if ready { 1.0 } else { 0.4 }, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(PICKED)) })
+    v.col(key, ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        if ready { v.on_click(move msg) }
+        v.describe_click_label(label)
+        v.system_symbol("icon", icon, 18.0, 14.0, 1, .Color { color: ink(MUTED) })
+    }
+}
+
+priv fn problem(s: State, mut v: ui.View<Msg>) {
+    let box_st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 10.0), radius: 12.0, bg: .Some(ink(CARD)), border_w: 1.0, border: .Some(ui.Color.from_rgb(ORANGE, 0.6)) })
+    let st = v.style(words(13.0, TEXT))
+    v.row("error", ui.Box { w: .Hug, max_w: 720.0, gap: 14.0, align: .Center, style: box_st }) { mut v =>
+        v.col("why", ui.Box { w: .Hug, max_w: 560.0 }) { mut v => v.text("text", s.error, st) }
+        if unanswered(s) { button(mut v, "retry", "Try again", false, .Retry) }
+    }
+}
+
+/// What is next, the top card of the first desk, and the newest report. Each card opens the agent behind it.
+priv fn ahead(s: State, mut v: ui.View<Msg>, wide: f32) {
+    let planner = keeper(s, "plan")
+    let desk = s.agents.find({ a => !a.columns.is_empty() })
+    let each = if desk is .None { (wide - 14.0) / 2.0 } else { (wide - 28.0) / 3.0 }
+    v.row("ahead", ui.Box { w: .Fixed(wide), gap: 14.0 }) { mut v =>
+        if coming(s) is .Some(t) { glance(mut v, "next", each, Glance { label: "Next", what: t.task.clone(), note: "${t.time}, ${away(s.time, t.time)}", agent: planner.clone() }) }
+        else { glance(mut v, "next", each, Glance { label: "Next", what: if s.plan.is_empty() { "No plan yet" } else { "Nothing with a time left" }, note: "Ask $planner to lay out today", agent: planner.clone() }) }
+
+        if desk is .Some(d) {
+            if top_card(s, d) is .Some(c) { glance(mut v, "desk", each, Glance { label: "From ${d.name}", what: c.title.clone(), note: c.column.clone(), agent: d.name.clone() }) }
+            else { glance(mut v, "desk", each, Glance { label: "From ${d.name}", what: "Nothing here yet", note: "Ask ${d.name} to add some", agent: d.name.clone() }) }
+        }
+
+        let newest: Option<u64> = .None
+        for i in 0..s.talks.len() {
+            if last_said(s.talks[i]).is_empty() { continue }
+            if newest is .Some(n) && run_of(s.runs, s.talks[n].name).at >= run_of(s.runs, s.talks[i].name).at { continue }
+            newest = .Some(i)
+        }
+        if newest is .Some(i) {
+            let name = s.talks[i].name
+            glance(mut v, "news", each, Glance { label: "Latest from your agents", what: first_line(last_said(s.talks[i])), note: "$name, ${moment(run_of(s.runs, name).at, s.today)}", agent: name.clone() })
+        } else { glance(mut v, "news", each, Glance { label: "Your agents", what: "No report yet", note: "Give one something to do", agent: "" }) }
+    }
+}
+
+/// What a card on the home screen says, and the agent it opens.
+priv struct Glance { label: str, what: str, note: str, agent: str }
+
+priv fn glance(mut v: ui.View<Msg>, key: str, w: f32, g: Glance) {
+    let box_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(CARD, 0.8)), hover_bg: .Some(ink(RAISED)), ..card() })
+    let small = v.style(words(12.5, MUTED))
+    let big = v.style(words(16.0, TEXT))
+    v.col(key, ui.Box { w: .Fixed(w), gap: 2.0, style: box_st }) { mut v =>
+        v.on_click(.Meet(g.agent.clone()))
+        v.describe_click_label("${g.label}: ${g.what}")
+        v.text("label", g.label, small)
+        let line = fit(mut v, g.what, words(16.0, TEXT).font, w - 44.0)
+        v.text("what", line, big)
+        let under = fit(mut v, g.note, words(12.5, MUTED).font, w - 44.0)
+        v.text("note", under, small)
+    }
+}
+
+/// "today at 08:04" or "Monday 28 December at 08:04", for a stored moment.
+priv fn moment(at: str, today: str) -> str {
+    if at.len() < 16 { return "" }
+    let day: str = at[0..10].clone()
+    let name = if day == today { "today" } else { long_day(day) }
+    "$name at ${at[11..16]}"
+}
+
+/// `text` on one line of width `w`, cut after a word when it is too long.
+priv fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> str {
+    let lines = wrap(mut v, text, font, w)
+    if lines.len() <= 1 { return text.clone() }
+    let short = wrap(mut v, text, font, w - v.measure_text("...", font))
+    "${short[0]}..."
+}
+
+// ---- The pages
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 8.0), radius: 10.0, border_w: 1.0
+        border: if main { .Some(ink(TEXT)) } else { edge(0.14) }
+        bg: .Some(if main { ink(TEXT) } else { ink(CARD) }), hover_bg: .Some(if main { ink(0xffffff) } else { ink(PICKED) })
+        ..ui.Style { color: .Some(ink(if main { BG } else { TEXT })), ..strong(13.0) }
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+priv fn pa_label(s: State) -> str {
+    if !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Connected to PA" } else { "Connect your PA account" }
+}
+
+/// The planner's side: the day, and the to-dos next to it.
+priv fn plan_board(s: State, mut v: ui.View<Msg>, wide: f32) {
+    v.row("board", ui.Box { w: .Fixed(wide), h: .Fill, gap: 20.0 }) { mut v =>
+        v.scroll("today", ui.Box { h: .Fill }) { mut v => today(s, mut v) }
+        let side = v.style(card())
+        let head = v.style(strong(15.0))
+        let muted = v.style(words(13.0, MUTED))
+        v.col("todos", ui.Box { w: .Fixed(330.0), h: .Fill, gap: 8.0, style: side }) { mut v =>
+            v.text("heading", "To-dos", head)
+            v.describe_heading()
+            v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                let any = false
+                for i in 0..s.todos.len() {
+                    let t = s.todos[i]
+                    if !shown(t, s.today) { continue }
+                    any = true
+                    item(mut v, "todo", i, t.title, when(t, s.today), t.done, .Finish(i))
+                }
+                if !any { v.text("none", "Nothing to do. Say \"remind me to...\" and it lands here.", muted) }
+            }
+            // To-dos are also in PA.
+            button(mut v, "pa", pa_label(s), false, .Pair)
+        }
+    }
+}
+
+/// The day from top to bottom, with a line where it is now.
+priv fn today(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(words(15.0, MUTED))
+    let hour = v.style(words(14.0, MUTED))
+    let now_st = v.style(ui.Style { color: .Some(ink(TINT)), ..words(12.5, TINT) })
+    let line = v.style(ui.Style { bg: .Some(ink(ORANGE)), radius: 1.0 })
+    if s.plan.is_empty() { v.text("none", "Nothing planned. Say what is fixed today and what you want to get done, or press Plan my day.", muted) }
+    let marked = s.plan.is_empty()
+    for i in 0..=s.plan.len() {
+        let end = i == s.plan.len()
+        if !marked && (end || (is_time(s.plan[i].time) && s.plan[i].time > s.time)) {
+            marked = true
+            v.row("now", ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+                v.text_box("time", s.time, .Fixed(52.0), .Hug, now_st)
+                v.rect("line", ui.Box { h: .Fixed(1.5), style: line })
+            }
+        }
+        if end { break }
+        let t = s.plan[i]
+        v.row_ix(i, ui.Box { gap: 14.0, align: .Center }) { mut v =>
+            v.text_box("time", t.time, .Fixed(52.0), .Hug, hour)
+            v.col("task", ui.Box {}) { mut v => item(mut v, "item", 0, t.task, "", t.done, .Toggle(i)) }
+        }
+    }
+}
+
+/// The small line under a to-do: when it is due, and how often.
+priv fn when(t: Todo, today: str) -> str {
+    let day = if t.due.is_empty() { "" } else if t.due == today { "Today" } else if t.due < today { "Overdue, ${long_day(t.due)}" } else { long_day(t.due) }
+    let out = "$day ${t.time}".trim()
+    if !t.repeat.is_empty() { out = "$out, ${t.repeat}" }
+    out
+}
+
+/// A line that can be ticked off.
+priv fn item(mut v: ui.View<Msg>, key: str, i: u64, what: str, note: str, done: bool, move msg: Msg) { mark(mut v, key, i, what, note, done, if done { MUTED } else { TEXT }, move msg) }
+
+/// A line with a round mark, for a task or a switch.
+priv fn mark(mut v: ui.View<Msg>, key: str, i: u64, what: str, note: str, done: bool, color: u32, move msg: Msg) {
+    let row = v.style(ui.Style { pad: ui.Insets.xy(10.0, 9.0), radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(RAISED)) })
+    let body = v.style(words(15.0, color))
+    let small = v.style(words(12.5, MUTED))
+    v.row_at(key, i, ui.Box { gap: 12.0, align: if note.is_empty() { .Center } else { .Start }, style: row }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(done)
+        v.describe_click_label(what)
+        let mark = if done { "checkmark.circle.fill" } else { "circle" }
+        v.system_symbol("mark", mark, 22.0, 17.0, 0, .Color { color: ink(if done { ORANGE } else { MUTED }) })
+        v.col("what", ui.Box { gap: 1.0 }) { mut v =>
+            v.text("task", what, body)
+            if !note.is_empty() { v.text("time", note, small) }
+        }
+    }
+}
+
+/// A desk's board: one column for each of the agent's columns. A card opens its page.
+priv fn board(s: State, mut v: ui.View<Msg>, wide: f32, a: Agent) {
+    let cards = cards_of(s, a.name)
+    let head = v.style(strong(14.0))
+    let muted = v.style(words(13.0, MUTED))
+    let title = v.style(strong(15.0))
+    let box_st = v.style(ui.Style { hover_bg: .Some(ink(RAISED)), ..card() })
+    v.row("board", ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
+        for n in 0..a.columns.len() {
+            let column = a.columns[n]
+            v.col_ix(n, ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                v.text("name", column, head)
+                v.describe_heading()
+                v.scroll("cards", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                    let any = false
+                    for i in 0..cards.len() {
+                        let c = cards[i]
+                        if c.column != column { continue }
+                        any = true
+                        v.col_ix(i, ui.Box { gap: 6.0, style: box_st }) { mut v =>
+                            v.on_click(.Card(c.title.clone()))
+                            v.describe_click_label(c.title)
+                            v.text_box("title", c.title, .Fill, .Hug, title)
+                            if !c.note.is_empty() { v.text_box("note", first_line(c.note), .Fill, .Hug, muted) }
+                            if !c.day.is_empty() { v.text("day", long_day(c.day), muted) }
+                        }
+                    }
+                    if !any { v.text("none", "Nothing here.", muted) }
+                }
+            }
+        }
+    }
+}
+
+/// One card of a desk: its column, which moves it, its day and its note.
+priv fn card_page(s: State, mut v: ui.View<Msg>, wide: f32, a: Agent, c: DeskCard) {
+    let big = v.style(serif(26.0))
+    let muted = v.style(words(13.0, MUTED))
+    let w = std.f32.min(wide, LANE)
+    v.scroll("card", ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
+        v.col("column", ui.Box { w: .Fixed(w), gap: 18.0 }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                round(mut v, "back", "chevron.left", "Back to the board", true, .Card(""))
+                v.text_box("title", c.title, .Fill, .Hug, big)
+                v.describe_heading()
+            }
+            part(mut v, "where", "Column", if c.day.is_empty() { "Pick another to move it." } else { long_day(c.day) }) { mut v =>
+                v.row("columns", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    for i in 0..a.columns.len() { choice(mut v, i, a.columns[i], a.columns[i] == c.column, .Move(a.columns[i].clone())) }
+                }
+            }
+            if c.note.is_empty() { v.text("none", "No note yet.", muted) } else { markdown(mut v, c.note, w, s.copied) }
+            v.row("delete", ui.Box {}) { mut v => button(mut v, "delete", if s.sure { "Really delete it?" } else { "Delete this card" }, false, .Discard) }
+        }
+    }
+}
+
+/// What she was asked to remove from PA, each with a yes and a no.
+priv fn removals(s: State, mut v: ui.View<Msg>, w: f32) {
+    let box_st = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 10.0, right: 10.0, bottom: 10.0 }, radius: 12.0, bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.1) })
+    let st = v.style(words(14.0, TEXT))
+    for i in 0..s.asks.len() {
+        let r = s.asks[i]
+        let what = if r.kind == "note" { "Delete the note \"${r.title}\" and its photos, here and in your PA account?" } else { "Delete \"${r.title}\" here and in your PA account?" }
+        v.col_at("remove", i, ui.Box { w: .Fixed(w), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("row", ui.Box { gap: 8.0, align: .Center, style: box_st }) { mut v =>
+                v.text_box("what", what, .Fill, .Hug, st)
+                button(mut v, "keep", "Keep", false, .Keep(i))
+                button(mut v, "delete", "Delete", true, .Remove(i))
+            }
+        }
+    }
+}
+
+/// Work she has ready for T3 Code. The whole message shows, because the agent acts on it without asking again.
+priv fn starts(s: State, mut v: ui.View<Msg>, w: f32) {
+    let box_st = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 12.0, right: 10.0, bottom: 10.0 }, radius: 12.0, bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.1) })
+    let head = v.style(strong(14.0))
+    let st = v.style(words(14.0, MUTED))
+    for i in 0..s.starts.len() {
+        let j = s.starts[i]
+        v.col_at("start", i, ui.Box { w: .Fixed(w), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("card", ui.Box { gap: 8.0, style: box_st }) { mut v =>
+                v.text_box("what", job_title(s, j), .Fill, .Hug, head)
+                v.text_box("message", j.message, .Fill, .Hug, st)
+                v.row("does", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    button(mut v, "skip", "Not now", false, .Skip(i))
+                    button(mut v, "yes", "Start", true, .Start(i))
+                }
+            }
+        }
+    }
+}
+
+/// Your message: a bubble on the right, at most four fifths of the lane.
+priv fn mine(s: State, mut v: ui.View<Msg>, l: Line, w: f32) {
+    let bubble = v.style(ui.Style { pad: ui.Insets.all(12.0), radius: 16.0, bg: .Some(ink(BUBBLE)) })
+    let body = words(15.0, TEXT)
+    let st = v.style(body)
+    let muted = v.style(words(12.0, MUTED))
+    let lines = wrap(mut v, l.text, body.font, w * 0.8 - 24.0)
+    v.col("mine", ui.Box { align: .End, gap: 4.0 }) { mut v =>
+        v.col("bubble", ui.Box { w: .Hug, gap: 6.0, style: bubble }) { mut v =>
+            for i in 0..lines.len() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => v.text("line", lines[i], st) } }
+        }
+        v.row("foot", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            v.text("time", if l.id.is_empty() { l.time.clone() } else { "${l.time}, from your phone" }, muted)
+            copy_button(mut v, l.text, s.copied, "Copy message")
+        }
+    }
+}
+
+// ---- Agents
+
+/// Your agents on the left, and the open one next to them.
+priv fn agents_page(s: State, mut v: ui.View<Msg>) {
+    let room = v.width() - RAIL
+    let st = v.style(panel())
+    v.col(TABS[AGENTS], ui.Box { h: .Fill }) { mut v =>
+        v.row("sides", ui.Box { h: .Fill }) { mut v =>
+            v.col("rail", ui.Box { w: .Fixed(RAIL), h: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                rail_head(mut v, "Agents") { mut v => round(mut v, "new", "plus", "New agent", true, .Hire) }
+                v.scroll("list", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                    for i in 0..s.agents.len() { v.col_ix(i, ui.Box {}) { mut v => seat(s, mut v, i) } }
+                    coders(s, mut v)
+                }
+                dock(s, mut v, true)
+            }
+            v.col("open", ui.Box { w: .Fixed(room), h: .Fill, align: .Center, style: st }) { mut v =>
+                v.spacer("above", .Fill, .Fixed(24.0))
+                if opened(s) is .Some(i) { agent(s, mut v, i, room) }
+                else if s.open is .Code { threads_board(s, mut v, room) }
+                else { hiring(s, mut v, room) }
+                if !s.error.is_empty() { v.spacer("over_error", .Fill, .Fixed(10.0)); problem(s, mut v) }
+                v.spacer("below", .Fill, .Fixed(18.0))
+            }
+        }
+    }
+}
+
+/// An agent's face: a small orb in its own colours.
+priv fn face(mut v: ui.View<Msg>, a: Agent, size: f32) {
+    let (top, bottom) = FACES[a.color % FACES.len()]
+    let st = v.style(ui.Style { corners: .Capsule, radius: size / 2.0, gradient: .Some(ui.Gradient { from: ink(top), to: ink(bottom), vertical: true }) })
+    v.col("face", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.system_symbol("icon", a.icon, size * 0.6, size * 0.44, 1, .Color { color: ink(0xffffff) })
+    }
+}
+
+/// One line of the list, which opens what it names.
+priv fn row_style(on: bool) -> ui.Style {
+    ui.Style { pad: ui.Insets.xy(12.0, 9.0), radius: 12.0, bg: .Some(if on { ink(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(ink(RAISED)) }
+}
+
+priv fn seat(s: State, mut v: ui.View<Msg>, i: u64) {
+    let a = s.agents[i]
+    let r = run_of(s.runs, a.name)
+    let st = v.style(row_style(opened(s) == .Some(i)))
+    let name = v.style(strong(14.0))
+    let muted = v.style(words(12.0, MUTED))
+    let warm = v.style(words(12.0, TINT))
+    v.row("seat", ui.Box { gap: 11.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Meet(a.name.clone()))
+        v.describe_click_label(a.name)
+        face(mut v, a, 32.0)
+        v.col("what", ui.Box { gap: 0.0 }) { mut v =>
+            v.text("name", fit(mut v, a.name, strong(14.0).font, 140.0), name)
+            if working(a, r) { v.text("state", "Working", warm) }
+            else if !r.error.is_empty() { v.text("state", "Could not finish", warm) }
+            else { v.text("state", fit(mut v, schedule(a), words(12.0, MUTED).font, 150.0), muted) }
+        }
+        if unread(s, a) { dot(mut v, "Something new") }
+    }
+}
+
+/// T3 Code's coding agents have one line together.
+priv fn coders(s: State, mut v: ui.View<Msg>) {
+    let on = s.open is .Code
+    let st = v.style(row_style(on))
+    let name = v.style(strong(14.0))
+    let muted = v.style(words(12.0, MUTED))
+    let ring = v.style(ui.Style { corners: .Capsule, radius: 16.0, bg: .Some(ink(PICKED)) })
+    v.row("coders", ui.Box { gap: 11.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Code)
+        v.describe_click_label("T3 Code")
+        v.col("face", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: ring }) { mut v => v.system_symbol("icon", "terminal", 18.0, 14.0, 0, .Color { color: ink(TEXT) }) }
+        v.col("what", ui.Box { gap: 0.0 }) { mut v =>
+            v.text("name", "T3 Code", name)
+            v.text("state", coding(s), muted)
+        }
+    }
+}
+
+priv fn coding(s: State) -> str {
+    let waiting = 0u64
+    let at_work = 0u64
+    for a in open_threads(s) { if a.state == "waiting" { waiting += 1 } else if a.state == "working" { at_work += 1 } }
+    if !s.looked { "Looking for it" } else if !s.has_t3 { "Not running" } else { "$at_work working, ${if waiting == 1 { "1 waits" } else { "$waiting wait" }}" }
+}
+
+/// What the open agent looks after, the conversation with it, or its settings, with the text box under them.
+priv fn agent(s: State, mut v: ui.View<Msg>, i: u64, room: f32) {
+    let a = s.agents[i]
+    let r = run_of(s.runs, a.name)
+    let big = v.style(serif(26.0))
+    let muted = v.style(words(13.0, MUTED))
+    let warm = v.style(words(13.0, TINT))
+    let busy = working(a, r)
+    let side = if s.side == 0 && a.board.is_empty() && a.columns.is_empty() { 1 } else { s.side }
+    // The header, what is under it and the text box share one column.
+    let wide = inside(room, if side == 0 { 1100.0 } else if side == 1 && !a.items.is_empty() { LANE + 290.0 } else { LANE })
+    v.row("head", ui.Box { w: .Fixed(wide), gap: 14.0, align: .Center }) { mut v =>
+        face(mut v, a, 46.0)
+        v.col("titles", ui.Box { gap: 0.0 }) { mut v =>
+            v.text("heading", fit(mut v, a.name, serif(26.0).font, wide - 340.0), big)
+            v.describe_heading()
+            if busy { v.text("state", if a.source == "web" { "Working. This can take a few minutes." } else { "Working" }, warm) }
+            else if r.at.is_empty() { v.text("state", schedule(a), muted) }
+            else { v.text("state", "${schedule(a)}. Last ran ${moment(r.at, s.today)}", muted) }
+        }
+        v.row("does", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            sides(mut v, side, if a.board == "plan" { "Today" } else if !a.columns.is_empty() { "Board" } else { "" })
+            if !busy { button(mut v, "go", if a.board == "plan" { "Plan my day" } else { "Run now" }, true, .Go) }
+        }
+    }
+    v.spacer("under_head", .Fill, .Fixed(18.0))
+    if !busy && !r.error.is_empty() { v.text_box("why", "The last run failed: ${r.error}", .Fixed(wide), .Hug, warm); v.spacer("under_why", .Fill, .Fixed(12.0)) }
+    match side {
+        0 => if a.board == "plan" { plan_board(s, mut v, wide) }
+            else if cards_of(s, a.name).find({ c => c.title == s.card }) is .Some(c) { card_page(s, mut v, wide, a, c) }
+            else { board(s, mut v, wide, a) }
+        1 => talk_with(s, mut v, i, wide, busy)
+        _ => settings(s, mut v, a, wide)
+    }
+    v.spacer("over_compose", .Fill, .Fixed(12.0))
+    composer(s, mut v, if side == 0 { std.f32.min(wide, LANE) } else { wide }, false)
+}
+
+/// The switch between the sides of an agent. `first` is empty for one that looks after nothing special.
+priv fn sides(mut v: ui.View<Msg>, side: u64, first: str) {
+    let bar = v.style(ui.Style { pad: ui.Insets.all(3.0), radius: 11.0, bg: .Some(ink(RAISED)) })
+    let names = [first.clone(), "Chat", "Settings"]
+    v.row("views", ui.Box { w: .Hug, gap: 2.0, style: bar }) { mut v =>
+        for i in 0..names.len() { if !names[i].is_empty() { choice(mut v, i, names[i], i == side, .Side(i)) } }
+    }
+}
+
+/// One of several things to choose from.
+priv fn choice(mut v: ui.View<Msg>, i: u64, label: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(11.0, 5.0), radius: 8.0, bg: .Some(if on { ink(PICKED) } else { ui.Color.clear() }), hover_bg: .Some(ink(PICKED)) })
+    let text = v.style(words(13.0, if on { TEXT } else { MUTED }))
+    v.row_ix(i, ui.Box { w: .Hug, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.describe_click_label(label)
+        v.text("label", label, text)
+    }
+}
+
+/// The conversation with an agent, and its tasks next to it.
+priv fn talk_with(s: State, mut v: ui.View<Msg>, i: u64, wide: f32, busy: bool) {
+    let a = s.agents[i]
+    let tasks = !a.items.is_empty()
+    let lane = if tasks { wide - 290.0 } else { wide }
+    let muted = v.style(words(12.0, MUTED))
+    let more = v.style(words(15.0, MUTED))
+    let warm = v.style(words(14.0, MUTED))
+    let k = s.talks.find_index({ t => t.name == a.name })
+    let lines: Vec<Line> = if k is .Some(k) { s.talks[k].lines.clone() } else { [] }
+    v.row("talk", ui.Box { w: .Fixed(wide), h: .Fill, gap: 20.0 }) { mut v =>
+        v.scroll("thread ${a.name}", ui.Box { h: .Fill }) { mut v =>
+            v.col("center", ui.Box { align: .Center }) { mut v => v.col("lane", ui.Box { w: .Fixed(lane) }) { mut v =>
+                if lines.is_empty() && !busy { v.text_box("none", a.ask, .Fill, .Hug, more) }
+                for n in 0..lines.len() {
+                    let l = lines[n]
+                    v.col_ix(n, ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 16.0 } }) { mut v =>
+                        if n == 0 || lines[n - 1].day != l.day {
+                            v.col("day", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 14.0 } }) { mut v => v.text("text", if l.day == s.today { "Today" } else { long_day(l.day) }, muted) }
+                        }
+                        if l.who == "me" { mine(s, mut v, l, lane) }
+                        else {
+                            v.col("reply", ui.Box { pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                                markdown(mut v, l.text, lane - 8.0, s.copied)
+                                v.row("foot", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                                    copy_button(mut v, l.text, s.copied, "Copy report")
+                                    v.text("time", l.time, muted)
+                                }
+                            }
+                        }
+                    }
+                }
+                if busy { v.text("busy", "Working on it...", warm); v.describe_live_polite() }
+            } }
+        }
+        if tasks {
+            let side = v.style(card())
+            let head = v.style(strong(15.0))
+            v.col("tasks", ui.Box { w: .Fixed(270.0), h: .Fill, gap: 8.0, style: side }) { mut v =>
+                v.text("heading", "Tasks", head)
+                v.describe_heading()
+                v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                    for n in 0..a.items.len() { item(mut v, "task", n, a.items[n].title, a.items[n].note, a.items[n].done, .Item(n)) }
+                }
+            }
+        }
+    }
+}
+
+/// What an agent does, what it can look at, and when it runs.
+priv fn settings(s: State, mut v: ui.View<Msg>, a: Agent, wide: f32) {
+    let body = v.style(words(15.0, TEXT))
+    let time = v.style(strong(15.0))
+    v.scroll("settings", ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
+        v.col("column", ui.Box { max_w: 640.0, gap: 22.0 }) { mut v =>
+            part(mut v, "job", "Its job", "Tell Lyla below what to change.") { mut v =>
+                v.text("text", a.ask, body)
+                for i in 0..a.urls.len() { v.col_ix(i, ui.Box {}) { mut v => v.text("page", a.urls[i], body) } }
+            }
+            part(mut v, "sees", "What it can look at", "One thing only, so that what is private cannot reach the web. It reads, and changes nothing there. For something else, make a new agent.") { mut v =>
+                v.text("text", match a.source { "google" => "Your Gmail and Google Calendar", "you" => "Your plans, to-dos, journal and notes", _ => "The web" }, body)
+            }
+            part(mut v, "when", "When it runs by itself", "It runs while PA is open, or in the background.") { mut v =>
+                v.row("every", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    let kinds = [("", "Only when asked"), ("daily", "Every day"), ("weekly", "Every week")]
+                    for i in 0..kinds.len() { choice(mut v, i, kinds[i].1, a.every == kinds[i].0, .Every(kinds[i].0.clone())) }
+                }
+                if a.every == "weekly" { v.row("day", ui.Box { w: .Hug, gap: 4.0 }) { mut v => for i in 0..DAYS.len() { choice(mut v, i, DAYS[i][0..3], a.weekday == DAYS[i], .Day(DAYS[i].clone())) } } }
+                if !a.every.is_empty() {
+                    v.row("time", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        round(mut v, "earlier", "minus", "15 minutes earlier", true, .Shift(-15))
+                        v.text("at", a.time, time)
+                        round(mut v, "later", "plus", "15 minutes later", true, .Shift(15))
+                    }
+                }
+            }
+            if a.board != "plan" { v.row("fire", ui.Box {}) { mut v => button(mut v, "delete", if s.sure { "Really delete ${a.name}?" } else { "Delete this agent" }, false, .Fire) } }
+        }
+    }
+}
+
+/// A heading, its content, and a line that explains it.
+priv fn part(mut v: ui.View<Msg>, key: str, heading: str, note: str, body: (mut ui.View<Msg>) -> ()) {
+    let head = v.style(strong(14.0))
+    let muted = v.style(words(12.5, MUTED))
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        v.text("heading", heading, head)
+        v.describe_heading()
+        body(mut v)
+        v.text("note", note, muted)
+    }
+}
+
+/// Where a new agent starts: say what it should do, or take one that is ready.
+priv fn hiring(s: State, mut v: ui.View<Msg>, room: f32) {
+    let big = v.style(serif(26.0))
+    let more = v.style(words(15.0, MUTED))
+    let head = v.style(strong(15.0))
+    let muted = v.style(words(13.0, MUTED))
+    let box_st = v.style(ui.Style { hover_bg: .Some(ink(RAISED)), ..card() })
+    let wide = inside(room, LANE)
+    v.scroll("hiring", ui.Box { h: .Fill }) { mut v => v.col("center", ui.Box { align: .Center }) { mut v => v.col("column", ui.Box { w: .Fixed(wide), gap: 10.0 }) { mut v =>
+        v.text("heading", "What should your new agent do?", big)
+        v.describe_heading()
+        v.text("how", "Say it in your own words. \"Every Friday at 5, look for cheap flights from Kochi to Delhi in March.\" It gets its own schedule, tasks and conversation, and can look at the web, or your email and calendar, or what Lyla keeps.", more)
+        v.spacer("over_ready", .Fill, .Fixed(8.0))
+        let all = starters()
+        for i in 0..all.len() {
+            if agent_at(s, all[i].name) is .Some(_) { continue }
+            v.row_ix(i, ui.Box { gap: 14.0, align: .Center, style: box_st }) { mut v =>
+                v.on_click(.Add(i))
+                v.describe_click_label("Add ${all[i].name}")
+                face(mut v, all[i], 38.0)
+                v.col("what", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("name", all[i].name, head)
+                    v.text("job", all[i].ask, muted)
+                    v.text("when", schedule(all[i]), muted)
+                }
+                v.system_symbol("add", "plus", 20.0, 15.0, 0, .Color { color: ink(MUTED) })
+            }
+        }
+    } } }
+    composer(s, mut v, wide, false)
+}
+
+/// The coding agents in T3 Code: the ones that wait for you first.
+priv fn threads_board(s: State, mut v: ui.View<Msg>, room: f32) {
+    let all = open_threads(s)
+    let big = v.style(serif(26.0))
+    let more = v.style(words(15.0, MUTED))
+    let wide = inside(room, LANE)
+    v.col("code", ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
+        v.text("heading", "T3 Code", big)
+        v.describe_heading()
+        if s.looked && !s.has_t3 { v.text("none", "Lyla can start and follow coding agents in T3 Code. Open T3 Code on this Mac, add a project, and come back here.", more) }
+        else if s.looked && all.is_empty() { v.text("none", "Nothing is open. Tell Lyla \"In ${base_name(s.projects[0].folder)}, fix the...\" and she gets it ready for you to start.", more) }
+        v.scroll("threads", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            let title = v.style(strong(15.0))
+            let muted = v.style(words(13.0, MUTED))
+            let box_st = v.style(ui.Style { hover_bg: .Some(ink(RAISED)), ..card() })
+            for i in 0..all.len() {
+                let a = all[i]
+                let (icon, color, how) = match a.state {
+                    "waiting" => ("questionmark.circle.fill", ORANGE, "Waits for you")
+                    "working" => ("circle.dotted", TINT, "Working")
+                    "failed" => ("exclamationmark.circle", ORANGE, "Stopped")
+                    _ => ("checkmark.circle", MUTED, "Done")
+                }
+                v.row_ix(i, ui.Box { gap: 14.0, align: .Center, style: box_st }) { mut v =>
+                    if !a.link.is_empty() { v.on_click(.Open(a.link.clone())) }
+                    v.describe_click_label("${a.title}, $how")
+                    v.system_symbol("icon", icon, 24.0, 18.0, 0, .Color { color: ink(color) })
+                    v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("title", fit(mut v, a.title, words(15.0, TEXT).font, wide - 120.0), title)
+                        v.text("where", "$how, ${base_name(a.project)}", muted)
+                        if !a.said.is_empty() { v.text("said", fit(mut v, first_line(a.said), words(13.0, MUTED).font, wide - 120.0), muted) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Settings
+
+/// The sections on the left, and the open one next to them, placed like the agents.
+priv fn settings_page(s: State, mut v: ui.View<Msg>) {
+    let room = v.width() - RAIL
+    let lane = inside(room, 680.0)
+    let head = v.style(serif(26.0))
+    let st = v.style(panel())
+    v.col("Settings", ui.Box { h: .Fill }) { mut v =>
+        v.row("sides", ui.Box { h: .Fill }) { mut v =>
+            v.col("rail", ui.Box { w: .Fixed(RAIL), h: .Fill, gap: 4.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                rail_head(mut v, "Settings") { _v => }
+                for i in 0..SECTIONS.len() {
+                    let on = s.section == i
+                    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 9.0), radius: 10.0, bg: .Some(if on { ink(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(ink(RAISED)) })
+                    let label = v.style(words(14.0, if on { TEXT } else { MUTED }))
+                    v.row_ix(i, ui.Box { gap: 11.0, align: .Center, style: st }) { mut v =>
+                        v.on_click(.Settings(i))
+                        v.describe_switch(on)
+                        v.describe_click_label(SECTIONS[i].0)
+                        v.system_symbol("icon", SECTIONS[i].1, 20.0, 15.0, 0, .Color { color: ink(if on { TEXT } else { MUTED }) })
+                        v.text("label", SECTIONS[i].0, label)
+                    }
+                }
+                v.spacer("over_dock", .Fill, .Fill)
+                dock(s, mut v, true)
+            }
+            v.col("panel", ui.Box { w: .Fixed(room), h: .Fill, align: .Center, style: st }) { mut v =>
+            v.scroll("open ${SECTIONS[s.section].0}", ui.Box { h: .Fill }) { mut v =>
+                v.col("center", ui.Box { align: .Center }) { mut v => v.col("column", ui.Box { w: .Fixed(lane), gap: 22.0, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 24.0 } }) { mut v =>
+                    if SECTIONS[s.section].0 != "About" { v.text("heading", SECTIONS[s.section].0, head); v.describe_heading() }
+                    match s.section {
+                        0 => general(s, mut v)
+                        1 => account(s, mut v)
+                        2 => connections(s, mut v)
+                        MODELS => models(s, mut v)
+                        MEMORY => memory(s, mut v)
+                        _ => about(s, mut v)
+                    }
+                } }
+            }
+            if !s.error.is_empty() { problem(s, mut v); v.spacer("under_error", .Fill, .Fixed(18.0)) }
+            }
+        }
+    }
+}
+
+/// Settings that belong together, in one card under a small heading.
+priv fn group(mut v: ui.View<Msg>, key: str, heading: str, body: (mut ui.View<Msg>) -> ()) {
+    let head = v.style(strong(13.0))
+    let box_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 2.0), ..card() })
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        if !heading.is_empty() { v.col("head", ui.Box { pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.text("text", heading, head); v.describe_heading() } }
+        v.col("card", ui.Box { style: box_st }) { mut v => body(mut v) }
+    }
+}
+
+/// One setting: its name, a line that explains it, and its control on the right.
+priv fn setting(mut v: ui.View<Msg>, key: str, first: bool, what: str, note: str, control: (mut ui.View<Msg>) -> ()) {
+    let title = v.style(words(15.0, TEXT))
+    let small = v.style(words(13.0, MUTED))
+    let line = v.style(ui.Style { bg: edge(0.08) })
+    v.col(key, ui.Box {}) { mut v =>
+        if !first { v.rect("line", ui.Box { h: .Fixed(1.0), style: line }) }
+        v.row("row", ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(18.0, 13.0) }) { mut v =>
+            v.col("what", ui.Box { gap: 3.0 }) { mut v =>
+                v.text("title", what, title)
+                if !note.is_empty() { v.text("note", note, small) }
+            }
+            v.row("does", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => control(mut v) }
+        }
+    }
+}
+
+priv fn toggle(mut v: ui.View<Msg>, label: str, on: bool, move msg: Msg) {
+    let t = v.spring("switch", if on { 1.0 } else { 0.0 }, motion.SETTLE)
+    let track = v.style(ui.Style { corners: .Capsule, radius: 12.0, bg: .Some(ui.Color.mix_srgb(ink(0x3a3a42), ink(ORANGE), std.f32.clamp(t, 0.0, 1.0))) })
+    let thumb = v.style(ui.Style { corners: .Capsule, radius: 10.0, bg: .Some(ink(0xffffff)) })
+    v.row("switch", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 2.0 + 18.0 * t, top: 0.0, right: 0.0, bottom: 0.0 }, style: track }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.describe_click_label(label)
+        v.rect("thumb", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: thumb })
+    }
+}
+
+/// How something is doing, with a green dot when it works.
+priv fn standing(mut v: ui.View<Msg>, good: bool, text: str) {
+    let spot = v.style(ui.Style { corners: .Capsule, radius: 3.5, bg: .Some(ink(if good { 0x7fdcb4 } else { MUTED })) })
+    let st = v.style(words(13.0, MUTED))
+    v.rect("spot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: spot })
+    v.text("state", text, st)
+}
+
+priv fn general(s: State, mut v: ui.View<Msg>) {
+    let keys = v.style(words(13.0, MUTED))
+    group(mut v, "app", "") { mut v =>
+        if !s.app.is_empty() {
+            setting(mut v, "stay", true, "Keep working when the window is closed", if s.staying { "One moment" } else { "Reminders, agents and your phone keep going, from login on. PA then takes about three seconds longer to open." }) { mut v =>
+                toggle(mut v, "Keep working when the window is closed", s.stays != s.staying, .Stay)
+            }
+        }
+        setting(mut v, "voice", s.app.is_empty(), "Voice", "Parakeet turns your voice into text on this Mac, so no recording leaves it.") { mut v => standing(mut v, s.awake, if s.awake { "Ready" } else { "Not ready yet" }) }
+        setting(mut v, "speak", false, "Answer out loud", "When you talk to Lyla, she reads her answer aloud in the Mac's voice. Escape stops her.") { mut v => toggle(mut v, "Answer out loud", s.settings.speak, .Speak) }
+        setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this Mac, in files you can read.") { mut v => button(mut v, "show", "Show in Finder", false, .Reveal) }
+    }
+    group(mut v, "keys", "Keyboard") { mut v =>
+        let all = [("Talk, or send what you said", "Space"), ("Cancel", "Esc"), ("Talk to Lyla while you type", "⌘L"), ("Open a page", "⌘1 to ⌘5"), ("New agent", "⌘N"), ("Settings", "⌘,")]
+        for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v => setting(mut v, "key", i == 0, all[i].0, "") { mut v => v.text("keys", all[i].1, keys) } } }
+    }
+}
+
+priv fn account(s: State, mut v: ui.View<Msg>) {
+    group(mut v, "pa", "PA account") { mut v =>
+        let note = if s.pa.on && !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Your to-dos, notes and journal are the same here, on your phone and on the web." } else { "Keep your to-dos, notes and journal the same here, on your phone and on the web." }
+        setting(mut v, "account", true, if s.pa.on { "Connected" } else { "Not connected" }, note) { mut v =>
+            if s.pa.on {
+                button(mut v, "sync", if s.pa_locked { "Sign in again" } else { "Sync now" }, s.pa_locked, .Pair)
+                button(mut v, "unpair", "Disconnect", false, .Unpair)
+            } else { button(mut v, "pair", if s.pa_says.is_empty() { "Connect your PA account" } else { s.pa_says.clone() }, s.pa_says.is_empty(), .Pair) }
+        }
+        setting(mut v, "web", false, "PA on the web", "The same account in your browser.") { mut v => button(mut v, "open", "Open", false, .Open(s.pa.at.clone())) }
+    }
+    group(mut v, "phone", "Phone") { mut v =>
+        setting(mut v, "answer", true, "Answer my phone", phone_line(s)) { mut v => toggle(mut v, "Answer my phone", s.settings.phone, .Phone) }
+        if s.settings.phone && s.has_t3 {
+            setting(mut v, "starts", false, "Let my phone start T3 work", "Whoever is signed in to your PA could then run agents on this Mac.") { mut v => toggle(mut v, "Let my phone start T3 work", s.settings.phone_starts, .PhoneStarts) }
+        }
+    }
+}
+
+priv fn phone_line(s: State) -> str {
+    if !s.settings.phone { "Talk to me from PA on your phone. PA's server then keeps those messages and my reports, messages for 30 days." }
+    else if !s.pa.on { "Waiting for you to connect your PA account" }
+    else if s.pa_locked { "Waiting for you to sign in to PA" }
+    else if s.phone_says.is_empty() { "Connecting" } else { s.phone_says.clone() }
+}
+
+/// Which program and model think for the chat, and for the agents that look at what Lyla keeps.
+priv fn models(s: State, mut v: ui.View<Msg>) {
+    pick_brain(mut v, "chat", "Chat and Talk", s.settings.chat, true)
+    pick_brain(mut v, "agents", "Agents that look at what Lyla keeps", s.settings.agents, false)
+    let muted = v.style(words(13.0, MUTED))
+    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source. Each program needs its own command line tool, installed and signed in on this Mac. ./lyla doctor lists them.", .Fill, .Hug, muted)
+}
+
+priv fn pick_brain(mut v: ui.View<Msg>, key: str, heading: str, b: Brain, chat: bool) {
+    let all = providers()
+    let p = provider_of(b.provider)
+    let note = if p.quiet { "${p.name} thinks with every tool turned off." } else { "${p.name} is asked for the answer's shape in words, and may look things up on the web while it thinks." }
+    part(mut v, key, heading, note) { mut v =>
+        v.row("program", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0..all.len() { choice(mut v, i, all[i].name, p.id == all[i].id, if chat { .ChatWith(all[i].id.clone()) } else { .AgentsWith(all[i].id.clone()) }) }
+        }
+        v.row("model", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+            choice(mut v, 0, "Its default", b.model.is_empty(), if chat { .ChatModel("") } else { .AgentsModel("") })
+            for i in 0..p.models.len() { choice(mut v, i + 1, p.models[i], b.model == p.models[i], if chat { .ChatModel(p.models[i].clone()) } else { .AgentsModel(p.models[i].clone()) }) }
+        }
+    }
+}
+
+priv fn connections(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(words(13.0, MUTED))
+    group(mut v, "links", "") { mut v =>
+        setting(mut v, "claude", true, "Claude", "Lyla thinks with the programs picked under Models, signed in with your own accounts. Agents on the web or in Google use Claude Code.") { mut _v => }
+        setting(mut v, "google", false, "Gmail and Google Calendar", "Agents can read them and change nothing. Connect them on claude.ai, with the same Claude account.") { mut v => button(mut v, "open", "Open claude.ai", false, .Open("https://claude.ai/settings/connectors")) }
+        setting(mut v, "t3", false, "T3 Code", "Lyla starts coding agents there after your yes, and follows them.") { mut v =>
+            if s.has_t3 { v.text("state", coding(s), muted); button(mut v, "open", "Open", false, .Code) } else { standing(mut v, false, coding(s)) }
+        }
+    }
+}
+
+priv fn memory(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(words(14.0, MUTED))
+    v.row("intro", ui.Box { gap: 24.0, align: .Center }) { mut v =>
+        v.col("what", ui.Box {}) { mut v => v.text("text", "What Lyla knows about you. She adds to it as you talk, and uses it in every answer.", muted) }
+        button(mut v, "ask", "Interview me", true, .Say)
+    }
+    group(mut v, "facts", "") { mut v =>
+        if s.memory.is_empty() { setting(mut v, "none", true, "Nothing yet", "Tell her about yourself, or let her interview you.") { mut _v => } }
+        for i in 0..s.memory.len() {
+            v.col_ix(i, ui.Box {}) { mut v => setting(mut v, "fact", i == 0, s.memory[i], "") { mut v => button(mut v, "forget", if s.forget == .Some(i) { "Really forget?" } else { "Forget" }, false, .Forget(i)) } }
+        }
+    }
+}
+
+priv fn about(s: State, mut v: ui.View<Msg>) {
+    let name = v.style(serif(30.0))
+    let muted = v.style(words(14.0, MUTED))
+    v.col("app", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+        if s.art is .Some(art) { v.image("logo", ui.Size { w: 104.0, h: 104.0 }, art.logo) }
+        v.text("name", "Lyla", name)
+        v.describe_heading()
+        v.text("version", "Version $VERSION", muted)
+    }
+    group(mut v, "made", "Made with") { mut v =>
+        setting(mut v, "blood", true, "Blood", "The language and the window.") { mut v => button(mut v, "open", "Open", false, .Open("https://github.com/anomalyco/blood")) }
+        setting(mut v, "ears", false, "Parakeet and FluidAudio", "Your voice into text.") { mut v => button(mut v, "open", "Open", false, .Open("https://github.com/FluidInference/FluidAudio")) }
+        setting(mut v, "t3", false, "T3 Code", "The look of the chat. MIT, Copyright (c) 2026 T3 Tools Inc.") { mut v => button(mut v, "open", "Open", false, .Open("https://github.com/pingdotgg/t3code")) }
+    }
+}

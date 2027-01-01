@@ -1,0 +1,649 @@
+/// Keeps the to-dos, notes and journal the same here and in PA, the owner's own web and phone app.
+/// PA holds the real ones. The files in `~/Lyla` are a copy that also works offline, and `pa.json`
+/// is what both sides last agreed on, so a change can be told apart from what is only old.
+namespace lyla
+
+priv const KEYCHAIN: str = "com.revaik.lyla.pa"
+priv const EVERY_NS: u64 = 120_000_000_000
+priv const NET_NS: u64 = 180_000_000_000
+priv const ASK_NS: u64 = 600_000_000_000
+/// PA cuts off longer texts without a word, so Lyla does not send them.
+priv const NOTE_MAX: u64 = 50000
+priv const DAY_MAX: u64 = 20000
+/// How many changes go out in one round.
+priv const ROUND: u64 = 40
+
+/// What this Mac and PA last agreed on, as PA has it.
+@derive(std.Json, Eq, Show)
+pub struct Pa {
+    pub on: bool = false
+    /// Which PA this is.
+    pub at: str = ""
+    pub todos: Vec<Todo> = []
+    pub notes: Vec<PaNote> = []
+    pub days: Vec<PaDay> = []
+    /// Every day with an entry in PA, oldest first, for the calendar.
+    pub marks: Vec<PaMark> = []
+    /// Moods picked here that PA has not heard of. Without PA they stay here.
+    pub picks: Vec<PaMark> = []
+    /// What the owner agreed to delete and PA still has.
+    pub gone: Vec<Removal> = []
+}
+
+/// A note in PA. `file` is its name in `notes/`, which differs from the title when that is empty, taken or no file name.
+@derive(std.Json, Eq, Show)
+pub struct PaNote {
+    pub id: str = ""
+    pub title: str = ""
+    pub body: str = ""
+    pub place: Option<str> = .None
+    pub lat: Option<f64> = .None
+    pub lng: Option<f64> = .None
+    pub file: str = ""
+    pub updatedAt: str = ""
+    /// A new title from here that PA has not heard of.
+    pub renamed: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PaDay { pub day: str, pub mood: Option<str> = .None, pub body: str = "", pub place: Option<str> = .None }
+
+/// A day's entry as PA takes it. Without a word about the place, because an empty one would erase it.
+@derive(std.Json)
+priv struct DaySent { day: str, mood: Option<str>, body: str }
+
+@derive(std.Json, Eq, Show)
+pub struct PaMark { pub day: str, pub mood: Option<str> = .None }
+
+/// A to-do as PA sends it.
+@derive(std.Json)
+priv struct PaTodo {
+    id: str
+    title: str
+    notes: str = ""
+    list: Option<str> = .None
+    due: Option<str> = .None
+    time: Option<str> = .None
+    remind: bool = false
+    repeat: Option<str> = .None
+    doneAt: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct PaMonth { today: str, month: str = "", days: Vec<PaMark> = [], entries: Vec<PaDay> }
+
+@derive(std.Json)
+priv struct Ticked { todo: PaTodo, next: Option<PaTodo> = .None }
+
+@derive(std.Json)
+priv struct Tick { id: str, done: bool }
+
+@derive(std.Json)
+priv struct SignIn { email: str, password: str }
+
+/// One change to make in PA.
+@derive(Eq, Show)
+pub enum Op { PutTodo(Todo), TickTodo(Todo), DropTodo(str), PutNote(PaNote), DropNote(str), PutDay(PaDay) }
+
+// ---- What to change, worked out without touching anything
+
+priv fn same_todo(a: Todo, b: Todo) -> bool {
+    a.title == b.title && a.notes == b.notes && a.list == b.list && a.due == b.due && a.time == b.time && a.remind == b.remind && a.repeat == b.repeat
+}
+
+/// What was changed here since the last sync wins, field by field. The rest comes from PA.
+priv fn pick(here: str, base: str, there: str) -> str { if here != base { here.clone() } else { there.clone() } }
+
+/// A to-do as PA takes it: a repeat needs a day, and so does a reminder.
+priv fn fit_todo(t: Todo, today: str) -> Todo {
+    let out = t.clone()
+    if out.due.is_empty() && !out.repeat.is_empty() { out.due = today.clone() }
+    if out.due.is_empty() { out.remind = false }
+    out
+}
+
+/// The to-dos to keep here, and what PA has to hear.
+pub fn merge_todos(here: Vec<Todo>, base: Vec<Todo>, there: Vec<Todo>, gone: Vec<Removal>, today: str) -> (Vec<Todo>, Vec<Op>) {
+    let out: Vec<Todo> = []
+    let ops: Vec<Op> = []
+    let left = here.clone()
+    for s in there {
+        let mine = left.find({ t => t.id == s.id })
+        let twin = left.find_index({ t => t.id.is_empty() && !t.done && !s.done && t.title == s.title && t.due == s.due && t.time == s.time })
+        left.retain { t => t.id != s.id }
+        if gone.any({ g => g.id == s.id }) { ops.push(.DropTodo(s.id.clone())); continue }
+        let new = s.clone()
+        if mine is .Some(m) {
+            let b = base.find({ t => t.id == s.id }) ?? s.clone()
+            new = Todo {
+                title: pick(m.title, b.title, s.title), notes: pick(m.notes, b.notes, s.notes), list: pick(m.list, b.list, s.list)
+                due: pick(m.due, b.due, s.due), time: pick(m.time, b.time, s.time), repeat: pick(m.repeat, b.repeat, s.repeat)
+                remind: if m.remind != b.remind { m.remind } else { s.remind }
+                ..new
+            }
+            if m.done != b.done { new.done = m.done; new.done_on = m.done_on.clone() }
+            if !same_todo(new, s) { ops.push(.PutTodo(new.clone())) }
+            if new.done != s.done { ops.push(.TickTodo(new.clone())) }
+        } else if twin is .Some(i) {
+            // Written in both places before they knew of each other.
+            left[i].id = s.id.clone()
+            left.retain { t => t.id != s.id }
+        }
+        if shown(new, today) { out.push(move new) }
+    }
+    for t in left {
+        let new = t.clone()
+        if !t.id.is_empty() {
+            // Deleted in PA. A change made here since then keeps it, as a new one.
+            let old = base.find({ b => b.id == t.id })
+            if t.done || (old is .Some(b) && same_todo(t, b)) { continue }
+            new.id = ""
+        }
+        if shown(new, today) {
+            new = fit_todo(new, today)
+            ops.push(.PutTodo(new.clone()))
+        }
+        out.push(move new)
+    }
+    (out, ops)
+}
+
+/// What a sync does to the files of a folder. `shelve` comes first and names files to move to `old`.
+pub struct Moves { pub shelve: Vec<str> = [], pub write: Vec<Note> = [], pub ops: Vec<Op> = [], pub lost: Vec<str> = [] }
+
+/// Whether two names are the same file on a Mac, which ignores case.
+priv fn same_file(a: str, b: str) -> bool {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() { if std.text.ascii_lower(x[i]) != std.text.ascii_lower(y[i]) { return false } }
+    true
+}
+
+/// A file name for a title that no other note has.
+priv fn free_name(title: str, taken: Vec<str>) -> str {
+    let name = file_name(title)
+    let out = name.clone()
+    let n = 1u64
+    while taken.any({ t => same_file(t, out) }) { n += 1; out = "$name $n" }
+    out
+}
+
+/// What to do about notes, and the notes PA has with the file of each. A note changed on both sides keeps PA's text.
+pub fn merge_notes(files: Vec<Note>, base: Vec<PaNote>, there: Vec<PaNote>, gone: Vec<Removal>) -> (Vec<PaNote>, Moves) {
+    let out: Vec<PaNote> = []
+    let m = Moves {}
+    let taken: Vec<str> = []
+    for f in files { taken.push(f.title.clone()) }
+    for b in base { taken.push(b.file.clone()) }
+    let used: Vec<str> = []
+    for s in there {
+        if gone.any({ g => g.id == s.id }) { m.ops.push(.DropNote(s.id.clone())); continue }
+        let new = s.clone()
+        let old = base.find({ b => b.id == s.id })
+        let theirs = s.body.trim()
+        if old is .Some(b) {
+            let mine = match files.find({ f => f.title == b.file }) { .Some(f) => f.text.trim(), .None => "" }
+            let moved = file_name(s.title) != file_name(b.title)
+            new.file = if moved { free_name(s.title, taken) } else { b.file.clone() }
+            // A new title from here goes out with the text. One given in PA meanwhile wins.
+            let titled = !moved && !b.renamed.is_empty() && b.renamed != s.title
+            if titled { new.renamed = b.renamed.clone() }
+            let changed = !mine.is_empty() && mine != b.body.trim() && mine != theirs
+            let text = theirs.clone()
+            if changed && theirs == b.body.trim() {
+                text = mine.clone()
+                m.ops.push(.PutNote(PaNote { body: mine.clone(), title: if titled { b.renamed.clone() } else { s.title.clone() }, ..new.clone() }))
+            } else {
+                if changed { m.lost.push(b.file.clone()) }
+                if titled { m.ops.push(.PutNote(PaNote { title: b.renamed.clone(), ..new.clone() })) }
+            }
+            if !mine.is_empty() && (moved || (changed && text != mine)) { m.shelve.push(b.file.clone()) }
+            if moved || text != mine { m.write.push(Note { title: new.file.clone(), text: move text }) }
+            used.push(b.file.clone())
+        } else {
+            let twin = files.find({ f => same_file(f.title, file_name(s.title)) && f.text.trim() == theirs && !base.any({ b => b.file == f.title }) && !used.contains(f.title) })
+            if twin is .Some(f) { new.file = f.title.clone() } else {
+                new.file = free_name(s.title, taken)
+                m.write.push(Note { title: new.file.clone(), text: move theirs })
+            }
+        }
+        taken.push(new.file.clone())
+        used.push(new.file.clone())
+        out.push(move new)
+    }
+    for f in files {
+        let text = f.text.trim()
+        if used.contains(f.title) || text.is_empty() { continue }
+        let old = base.find({ b => b.file == f.title })
+        // Deleted in PA. A change made here since then keeps it, as a new one.
+        if old is .Some(b) && b.body.trim() == text { m.shelve.push(f.title.clone()); continue }
+        m.ops.push(.PutNote(PaNote { title: f.title.clone(), body: move text, file: f.title.clone() }))
+    }
+    (out, m)
+}
+
+/// The mood chosen here for a day, or else the one it had.
+priv fn picked(picks: Vec<PaMark>, day: str, old: Option<str>) -> Option<str> { match picks.find({ p => p.day == day }) { .Some(p) => p.mood.clone(), .None => old.clone() } }
+
+/// What to do about journal days. Text added on both sides is kept, PA's first. `picks` are moods chosen here.
+pub fn merge_days(files: Vec<Note>, base: Vec<PaDay>, there: Vec<PaDay>, picks: Vec<PaMark>) -> Moves {
+    let m = Moves {}
+    for s in there {
+        let mine = match files.find({ f => f.title == s.day }) { .Some(f) => f.text.trim(), .None => "" }
+        let old = match base.find({ b => b.day == s.day }) { .Some(b) => b.body.trim(), .None => "" }
+        let theirs = s.body.trim()
+        let text = if mine.is_empty() || mine == theirs || mine == old { theirs.clone() }
+            else if theirs == old || (mine.starts_with(theirs) && theirs.starts_with(old)) { mine.clone() }
+            else if mine.starts_with(old) { "$theirs\n\n${mine[old.len()..].trim()}" }
+            else {
+                m.shelve.push(s.day.clone())
+                m.lost.push(long_day(s.day))
+                theirs.clone()
+            }
+        let mood = picked(picks, s.day, s.mood)
+        if text != theirs || mood != s.mood { m.ops.push(.PutDay(PaDay { body: text.clone(), mood: move mood, ..s.clone() })) }
+        if text != mine { m.write.push(Note { title: s.day.clone(), text: move text }) }
+    }
+    for f in files {
+        let text = f.text.trim()
+        if !text.is_empty() && !there.any({ s => s.day == f.title }) { m.ops.push(.PutDay(PaDay { day: f.title.clone(), body: move text, mood: picked(picks, f.title, .None) })) }
+    }
+    for p in picks {
+        // A mood on a day without words.
+        if p.mood is .Some(_) && !there.any({ s => s.day == p.day }) && !files.any({ f => f.title == p.day && !f.text.trim().is_empty() }) { m.ops.push(.PutDay(PaDay { day: p.day.clone(), mood: p.mood.clone() })) }
+    }
+    m
+}
+
+/// How long PA counts a text: in UTF-16 units, as JavaScript does.
+priv fn units(text: str) -> u64 {
+    let n = 0u64
+    for c: u32 in text.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+// ---- Talking to PA through curl
+
+/// Text in quotes for a curl config file.
+pub fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\"" }
+
+/// One request in curl's config. The sign-in goes to curl on its input, never as an argument, which other programs can see.
+/// `what` is the method and the path, such as "GET /api/todos".
+pub fn ask_pa(at: str, token: str, what: str, body: Option<str>) -> str {
+    let parts = what.split(" ")
+    let out = "url = ${quoted("$at${parts[1]}")}\nrequest = ${parts[0]}\nsilent\nshow-error\nmax-time = 30\n"
+    if !token.is_empty() { out.push("header = ${quoted("authorization: Bearer $token")}\n") }
+    if body is .Some(b) { out.push("header = \"content-type: application/json\"\ndata-raw = ${quoted(b)}\n") }
+    out.push("write-out = \"\\nlyla %{http_code} %header{set-auth-token}\\n\"\nnext\n")
+    out
+}
+
+/// One answer from PA. `code` is 0 when it did not arrive.
+@derive(Eq, Show)
+pub struct Reply { pub code: u64, pub body: str, pub token: str }
+
+/// The answers in what curl printed. PA sends JSON on one line, so a line of its own can mark each end.
+pub fn replies(out: str) -> Vec<Reply> {
+    let all: Vec<Reply> = []
+    let body = ""
+    for line in out.lines() {
+        if !line.starts_with("lyla ") { body.push(line); continue }
+        let parts = line.split(" ")
+        let code: Option<u64> = try std.text.parse_u64(parts[1])
+        all.push(Reply { code: code ?? 0, body: std.mem.take(mut body), token: if parts.len() > 2 { parts[2].trim() } else { "" } })
+    }
+    all
+}
+
+pub fn call(requests: str) -> Thought needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = ["-q", "--fail-early", "-K", "-"]
+    run_child(cmd, requests, NET_NS)?
+}
+
+priv fn request(at: str, token: str, op: Op) -> str {
+    match op {
+        .PutTodo(t) => ask_pa(at, token, "POST /api/todos", .Some(std.json.encode(t)))
+        .TickTodo(t) => ask_pa(at, token, "PATCH /api/todos", .Some(std.json.encode(Tick { id: t.id.clone(), done: t.done })))
+        .DropTodo(id) => ask_pa(at, token, "DELETE /api/todos?id=$id", .None)
+        .PutNote(n) => ask_pa(at, token, "POST /api/notes", .Some(std.json.encode(n)))
+        .DropNote(id) => ask_pa(at, token, "DELETE /api/notes?id=$id", .None)
+        .PutDay(d) => ask_pa(at, token, "POST /api/journal", .Some(std.json.encode(DaySent { day: d.day.clone(), mood: d.mood.clone(), body: d.body.clone() })))
+    }
+}
+
+priv fn todo_of(p: PaTodo) -> Todo needs { std.sys.Clock } fails { std.Malformed, std.sys.IoError } {
+    let done_on = ""
+    if p.doneAt is .Some(at) { done_on = std.time.format_date(std.time.local(std.time.parse_rfc3339(at)?)?.date) }
+    Todo {
+        id: p.id.clone(), title: p.title.clone(), notes: p.notes.clone(), list: (p.list ?? "").clone(), due: (p.due ?? "").clone(), time: (p.time ?? "").clone()
+        remind: p.remind, repeat: (p.repeat ?? "").clone(), done: p.doneAt is .Some(_), done_on: move done_on
+    }
+}
+
+// ---- Bringing both sides together
+
+/// Carries out what a merge decided for one folder.
+priv fn carry_out(mut s: State, folder: str, m: Moves) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in m.shelve {
+        if folder == "notes" { shelve(s, name)?; continue }
+        put_aside(s, "journal", name)?
+    }
+    for f in m.write { write_whole(std.path.join(s.dir, "$folder/${f.title}.md"), "${f.text}\n\n")? }
+    if !m.lost.is_empty() { s.error = "${std.text.join(m.lost, ", ")}: changed here and in your PA account. I kept the account's version, and yours is in $folder/old." }
+}
+
+/// Takes in everything PA sent, and gives back what PA has to hear.
+pub fn take_pa(mut s: State, got: Vec<Reply>) -> Vec<Op> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let todos: Vec<Todo> = []
+    for t in std.json.decode<Vec<PaTodo>>(got[0].body)? { todos.push(todo_of(t)?) }
+    let notes = std.json.decode<Vec<PaNote>>(got[1].body)?
+    let month = std.json.decode<PaMonth>(got[2].body)?
+    let days: Vec<PaDay> = []
+    let read: Vec<str> = []
+    for i in 2..got.len() {
+        let m = std.json.decode<PaMonth>(got[i].body)?
+        for d in m.entries { if !days.any({ x => x.day == d.day }) { days.push(d.clone()) } }
+        read.push(m.month.clone())
+    }
+
+    refresh(mut s)?
+    let gone = s.pa.gone.clone()
+    let (kept, ops) = merge_todos(s.todos, s.pa.todos, todos, gone, s.today)
+    let (linked, moves) = merge_notes(s.notes, s.pa.notes, notes, gone)
+    // Only the months PA was asked for: this one, the last, and older ones that were opened.
+    let files: Vec<Note> = []
+    for name in names(std.path.join(s.dir, "journal"))? {
+        let day = name[0..name.len() - 3]
+        if read.contains(day[0..7]) && day <= month.today { files.push(Note { title: day.clone(), text: std.sys.Fs.read_text(journal_path(s.dir, day))? }) }
+    }
+    s.pa.picks.retain { p => !days.any({ d => d.day == p.day && d.mood == p.mood }) }
+    let picks = s.pa.picks.clone()
+    picks.retain { p => read.contains(p.day[0..7]) }
+    let pages = merge_days(files, s.pa.days, days, picks)
+
+    // The files come first: after a crash in between, the old agreement still tells what changed here.
+    s.todos = move kept
+    s.todos_changed = true
+    carry_out(mut s, "notes", moves)?
+    carry_out(mut s, "journal", pages)?
+    todos.retain { t => shown(t, s.today) }
+    s.pa.todos = move todos
+    s.pa.notes = move linked
+    s.pa.days.retain { d => !read.contains(d.day[0..7]) }
+    s.pa.days.append_cloned(days)
+    s.pa.marks = month.days.clone()
+    s.pa.gone.retain { g => ops.contains(Op.DropTodo(g.id.clone())) || moves.ops.contains(Op.DropNote(g.id.clone())) }
+    s.pa_changed = true
+    save(mut s)?
+    refresh(mut s)?
+    ops.append_cloned(moves.ops)
+    ops.append_cloned(pages.ops)
+    for op in ops {
+        if too_long(op) is .Some(what) { s.error = "$what is too long for PA, so it stays only on this Mac until you shorten it." }
+    }
+    ops.retain { op => too_long(op) is .None }
+    ops
+}
+
+priv fn too_long(op: Op) -> Option<str> {
+    match op {
+        .PutNote(n) => if units(n.body) > NOTE_MAX { .Some(n.file.clone()) } else { .None }
+        .PutDay(d) => if units(d.body) > DAY_MAX { .Some(long_day(d.day)) } else { .None }
+        _ => .None
+    }
+}
+
+/// This month and the one before, as YYYY-MM.
+priv fn months(today: str) -> (str, str) {
+    let last = match try std.time.parse_date("${today[0..7]}-01") { .Ok(d) => std.time.format_date(std.time.add_days(d, -1)), .Err(_) => today.clone() }
+    (today[0..7].clone(), last[0..7].clone())
+}
+
+/// Notes that PA has made a change. What was changed here meanwhile stays, and goes out next time.
+pub fn settle(mut s: State, op: Op, got: Reply) needs { std.sys.Clock } fails { std.Malformed, std.sys.IoError, std.json.Bad } {
+    s.pa_changed = true
+    match op {
+        .PutTodo(sent) => {
+            let new = todo_of(std.json.decode<PaTodo>(got.body)?)?
+            for i in 0..s.todos.len() {
+                let t = s.todos[i].clone()
+                if t.id != sent.id || (sent.id.is_empty() && t.title != sent.title) { continue }
+                s.todos[i] = if same_todo(t, sent) { Todo { done: t.done, done_on: t.done_on.clone(), ..new.clone() } } else { Todo { id: new.id.clone(), ..t } }
+                break
+            }
+            s.todos_changed = true
+            s.pa.todos.retain { b => b.id != new.id }
+            s.pa.todos.push(move new)
+        }
+        .TickTodo(_) => {
+            let t = std.json.decode<Ticked>(got.body)?
+            let new = todo_of(t.todo)?
+            s.pa.todos.retain { b => b.id != new.id }
+            s.pa.todos.push(move new)
+            if t.next is .Some(n) {
+                let round = todo_of(n)?
+                s.pa.todos.push(round.clone())
+                s.todos.push(move round)
+                s.todos_changed = true
+            }
+        }
+        .PutNote(sent) => {
+            let new = std.json.decode<PaNote>(got.body)?
+            new.file = sent.file.clone()
+            s.pa.notes.retain { b => b.id != new.id }
+            s.pa.notes.push(move new)
+        }
+        .PutDay(sent) => {
+            let new = std.json.decode<PaDay>(got.body)?
+            s.pa.days.retain { b => b.day != sent.day }
+            s.pa.picks.retain { p => p.day != sent.day || p.mood != sent.mood }
+            if !s.pa.marks.any({ m => m.day == new.day }) { s.pa.marks.push(PaMark { day: new.day.clone() }); s.pa.marks.sort_by { a, b => a.day.cmp(b.day) } }
+            s.pa.days.push(move new)
+        }
+        .DropTodo(id) => {
+            s.pa.todos.retain { b => b.id != id }
+            s.pa.gone.retain { g => g.id != id }
+        }
+        .DropNote(id) => s.pa.gone.retain { g => g.id != id }
+    }
+}
+
+// ---- One step at a time, between frames
+
+@derive(Copy)
+priv enum Doing { Nothing, Asking, SigningIn, SigningOut, Reading, Writing }
+
+pub struct Sync { at: str, token: str, doing: Doing, going: Option<Thought>, ops: Vec<Op>, next: u64, asked: u64 }
+
+/// A small sign-in window of its own, because Blood 0.0.25 has no text box that hides what you type.
+priv const DIALOG: str = """
+ObjC.import('Cocoa')
+const app = $.NSApplication.sharedApplication
+app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
+const a = $.NSAlert.alloc.init
+a.messageText = 'Connect your PA account'
+a.informativeText = 'Sign in with your PA account. Your password goes only to PA. Lyla keeps the sign-in, not the password, in your Keychain.'
+a.icon = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription('person.crop.circle', '')
+a.addButtonWithTitle('Sign in')
+a.addButtonWithTitle('Cancel')
+const box = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 230, 58))
+const email = $.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 32, 230, 24))
+const password = $.NSSecureTextField.alloc.initWithFrame($.NSMakeRect(0, 0, 230, 24))
+email.placeholderString = 'Email'
+password.placeholderString = 'Password'
+email.nextKeyView = password
+box.addSubview(email)
+box.addSubview(password)
+a.accessoryView = box
+a.window.initialFirstResponder = email
+a.window.level = $.NSFloatingWindowLevel
+// Without an Edit menu, Cmd+V does nothing.
+const bar = $.NSMenu.alloc.init
+const edit = $.NSMenu.alloc.initWithTitle('Edit')
+for (const [name, key] of [['cut', 'x'], ['copy', 'c'], ['paste', 'v'], ['selectAll', 'a']]) edit.addItemWithTitleActionKeyEquivalent(name, name + ':', key)
+bar.addItemWithTitleActionKeyEquivalent('', '', '').submenu = edit
+app.mainMenu = bar
+app.activateIgnoringOtherApps(true)
+a.runModal == 1000 ? JSON.stringify({ email: ObjC.unwrap(email.stringValue).trim(), password: ObjC.unwrap(password.stringValue) }) : ''
+"""
+
+/// Where PA is: the usual one, or `pa` in settings.json. A test can point `LYLA_PA` at a server on this Mac.
+priv fn pa_address(own: str) -> str needs { std.sys.Env } {
+    let at = std.sys.Env.var_non_empty("LYLA_PA") ?? (if own.is_empty() { "https://pa.aswnss.com" } else { own.clone() })
+    if at.starts_with("https://") || at.starts_with("http://localhost:") { at } else { "https://pa.aswnss.com" }
+}
+
+pub fn Sync.new(mut s: State) -> Sync needs { std.sys.Env, ui.desktop.CredentialHost } {
+    let at = pa_address(s.settings.pa)
+    // What was agreed with another PA says nothing about this one.
+    if s.pa.at != at { s.pa = Pa { at: at.clone() } }
+    let y = Sync { at: move at, token: "", doing: .Nothing, going: .None, ops: [], next: 0, asked: 0 }
+    if s.pa.on {
+        let kept: Option<Vec<u8>> = try ui.desktop.CredentialHost.get(KEYCHAIN, y.at)
+        if kept is .Some(k) { y.token = std.text.from_utf8_lossy(k) } else { lock_out(mut s) }
+    }
+    y
+}
+
+pub fn Sync.stop(move y: Sync) needs { std.sys.Process } {
+    let Sync { going, .. } = move y
+    drop_thought(move going)
+}
+
+priv fn lock_out(mut s: State) {
+    s.pa_locked = true
+    s.pa_says = "PA asks you to sign in again"
+}
+
+/// Starts what is due, or takes in what has finished.
+pub fn pair(mut y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.CredentialHost } {
+    try {
+        match move std.mem.replace(mut y.going, .None) {
+            .Some(t) => match check(move t) {
+                .Thinking { thought } => drop_thought(std.mem.replace(mut y.going, .Some(move thought)))
+                .Done { out, .. } => finished(mut y, mut s, out)?
+            }
+            .None => begin(mut y, mut s)?
+        }
+    } catch {
+        std.sys.IoError { path, kind } => trouble(mut y, mut s, "$path: ${kind.message()}")
+        std.Malformed { .. } => trouble(mut y, mut s, "PA sent something I could not read")
+        std.json.Bad { .. } => trouble(mut y, mut s, "PA sent something I could not read")
+    }
+    s.pa_busy = y.going is .Some(_)
+}
+
+priv fn trouble(mut y: Sync, mut s: State, why: str) needs { std.sys.Clock } {
+    y.doing = .Nothing
+    y.ops = []
+    y.next = std.sys.Clock.now() + EVERY_NS
+    s.pa_says = why.clone()
+}
+
+priv fn go(mut y: Sync, doing: Doing, move t: Thought) needs { std.sys.Process } {
+    y.doing = doing
+    drop_thought(std.mem.replace(mut y.going, .Some(move t)))
+}
+
+priv fn begin(mut y: Sync, mut s: State) needs { std.sys.Clock, std.sys.Process, ui.desktop.CredentialHost } fails { std.sys.IoError } {
+    let want = std.mem.take(mut s.pa_want)
+    if want == "in" {
+        let cmd = std.sys.command("/usr/bin/osascript")
+        cmd.args = ["-l", "JavaScript", "-e", DIALOG]
+        s.pa_says = "Waiting for you to sign in"
+        go(mut y, .Asking, run_child(cmd, "", ASK_NS)?)
+    } else if want == "out" {
+        let forgot: Option<()> = try ui.desktop.CredentialHost.delete(KEYCHAIN, y.at)
+        s.error = if forgot is .None && !s.pa_locked { "I could not remove the PA sign-in from your Keychain. Delete \"$KEYCHAIN\" in Keychain Access." } else { "" }
+        s.pa.on = false
+        s.pa_locked = false
+        s.pa_changed = true
+        s.pa_says = ""
+        let token = std.mem.take(mut y.token)
+        if !token.is_empty() { go(mut y, .SigningOut, call(ask_pa(y.at, token, "POST /api/auth/sign-out", .Some("{}")))?) }
+    } else if s.pa.on && !y.token.is_empty() && (want == "sync" || std.sys.Clock.now() >= y.next) {
+        let (this, last) = months(s.today)
+        let all = ""
+        let read: Vec<str> = [move this, move last]
+        for m in s.months { read.push(m.clone()) }
+        for p in s.pa.picks { read.push(p.day[0..7].clone()) }
+        read.sort_by { a, b => b.cmp(a) }
+        read.dedup()
+        for path in ["/api/todos", "/api/notes"] { all.push(ask_pa(y.at, y.token, "GET $path", .None)) }
+        for m in read { all.push(ask_pa(y.at, y.token, "GET /api/journal/month?m=$m", .None)) }
+        y.asked = 2 + read.len()
+        go(mut y, .Reading, call(all)?)
+    }
+}
+
+/// Whether PA took a request. If not, says why and waits.
+priv fn went(mut y: Sync, mut s: State, code: u64) -> bool needs { std.sys.Clock } {
+    if code == 200 { return true }
+    if code == 401 { y.token = ""; trouble(mut y, mut s, ""); lock_out(mut s) }
+    else { trouble(mut y, mut s, if code == 0 { "I can't reach PA, so I'll try again" } else { "PA has a problem (error $code)" }) }
+    false
+}
+
+priv fn finished(mut y: Sync, mut s: State, out: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.CredentialHost } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let got = replies(out)
+    match std.mem.replace(mut y.doing, .Nothing) {
+        .Asking => {
+            s.pa_says = if s.pa_locked { "PA asks you to sign in again" } else { "" }
+            if out.trim().is_empty() { return }
+            let who = std.json.decode<SignIn>(out)?
+            s.pa_says = "Signing in to PA"
+            go(mut y, .SigningIn, call(ask_pa(y.at, "", "POST /api/auth/sign-in/email", .Some(std.json.encode(who))))?)
+        }
+        .SigningIn => {
+            let r = if got.is_empty() { Reply { code: 0, body: "", token: "" } } else { got[0].clone() }
+            if r.code != 200 || r.token.is_empty() {
+                s.error = match r.code { 401 => "That PA email or password is wrong.", 429 => "PA wants you to wait a moment before you try again.", 0 => "I could not reach PA.", _ => "Signing in to PA failed (error ${r.code})." }
+                s.pa_says = if s.pa_locked { "PA asks you to sign in again" } else { "" }
+                return
+            }
+            if (try ui.desktop.CredentialHost.set(KEYCHAIN, y.at, std.bytes.of_str(r.token))) is .Err(_) { s.error = "I could not put the PA sign-in in your Keychain, so I will ask again next time." }
+            y.token = r.token.clone()
+            s.pa.on = true
+            s.pa_locked = false
+            s.pa_changed = true
+            s.pa_want = "sync"
+            s.pa_says = "Connected to PA"
+        }
+        .Reading => {
+            for r in got { if !went(mut y, mut s, r.code) { return } }
+            if got.len() != y.asked { let _ = went(mut y, mut s, 0); return }
+            y.ops = take_pa(mut s, got)?
+            // shortcut: PA is not asked to compare, so an edit made there in the second between reading and writing is overwritten. Send updatedAt once PA checks it.
+            if y.ops.is_empty() { all_well(mut y, mut s) } else { send(mut y, s)? }
+        }
+        .Writing => {
+            let ops = std.mem.take(mut y.ops)
+            let refused = 0u64
+            for i in 0..ops.len() {
+                let code = if i < got.len() { got[i].code } else { 0 }
+                if code == 200 { settle(mut s, ops[i], got[i])?; continue }
+                if code == 0 || code == 401 { save(mut s)?; let _ = went(mut y, mut s, code); return }
+                refused += 1
+            }
+            save(mut s)?
+            all_well(mut y, mut s)
+            if refused > 0 { s.pa_says = "PA did not take ${if refused == 1 { "1 change" } else { "$refused changes" }}" }
+            else if ops.len() == ROUND { s.pa_want = "sync" }
+        }
+        _ => {}
+    }
+}
+
+priv fn send(mut y: Sync, s: State) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    y.ops.truncate(ROUND)
+    let all = ""
+    for op in y.ops { all.push(request(y.at, y.token, op)) }
+    go(mut y, .Writing, call(all)?)
+}
+
+priv fn all_well(mut y: Sync, mut s: State) needs { std.sys.Clock } {
+    y.next = std.sys.Clock.now() + EVERY_NS
+    s.pa_says = "Same as PA at ${s.time}"
+}

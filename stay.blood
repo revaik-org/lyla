@@ -1,0 +1,37 @@
+/// Keeps Lyla at work when the window is closed: the switch in the settings runs the
+/// `background.sh` inside the app, which registers it with launchd.
+namespace lyla
+
+priv const STAY_NS: u64 = 30_000_000_000
+
+/// Whether launchd starts this app at login. One that was registered from another place does not count.
+pub fn stays(app: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let plist = std.path.join(std.sys.Env.var("HOME") ?? "", "Library/LaunchAgents/com.revaik.lyla.background.plist")
+    let text: Option<str> = try std.sys.Fs.read_text(plist)
+    !app.is_empty() && (text ?? "").contains("<string>$app/")
+}
+
+/// Starts the switch that was asked for, or looks in on the one that is under way.
+pub fn stay(mut s: State, move going: Option<Thought>) -> Option<Thought> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match move going {
+        .Some(t) => match check(move t) {
+            .Thinking { thought } => .Some(move thought)
+            .Done { out: _, err } => {
+                let now = stays(s.app)
+                s.error = if now != s.stays { "" } else if err.trim().is_empty() { "I could not change that." } else { err.trim() }
+                s.stays = now
+                s.staying = false
+                .None
+            }
+        }
+        .None => {
+            if !s.staying { return .None }
+            let cmd = std.sys.command("/bin/sh")
+            cmd.args = [std.path.join(s.app, "Contents/Resources/background.sh"), if s.stays { "off" } else { "on" }]
+            match move try run_child(cmd, "", STAY_NS) {
+                .Ok(t) => .Some(move t)
+                .Err(e) => { s.staying = false; s.error = "I could not change that: ${e.kind.message()}"; .None }
+            }
+        }
+    }
+}

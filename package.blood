@@ -1,0 +1,16 @@
+Package {
+    name: "lyla"
+    entry: "lyla.main"
+    toolchain: "0.0.25"
+    caps: [.Fs, .Process, .Env, .Stdio, .Clock]
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["lyla_*"]
+        macos: Link { c_sources: ["run_loop.c", "menu.m", "pen.m"], c_flags: ["-fobjc-arc"], frameworks: ["CoreFoundation", "AppKit"] }
+    }
+}

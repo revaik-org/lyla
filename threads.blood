@@ -1,0 +1,325 @@
+/// T3 Code's coding agents, through its `t3` command: which threads there are, how they go, and
+/// starting one after the owner said yes. T3 Code has to be running on this Mac.
+namespace lyla
+
+priv const LOOK_NS: u64 = 900_000_000_000
+priv const WATCH_NS: u64 = 15_000_000_000
+priv const T3_NS: u64 = 120_000_000_000
+priv const MINE_KEPT: u64 = 20
+priv const FOLDER: str = "lyla-folder "
+priv const NO_T3: str = "lyla-none"
+
+/// Prints each project's folder, and its threads as one line of JSON. The folders T3 Code makes are found by themselves, the others are the arguments.
+priv const LOOK: str = """
+command -v t3 >/dev/null || { echo lyla-none; exit 0; }
+for p in "$$HOME"/.t3/projects/*/ "$$@"; do
+    [ -d "$$p" ] || continue
+    all=$$(t3 thread list --project "$$p" --json 2>/dev/null) || continue
+    printf 'lyla-folder %s\\n%s\\n' "$${p%/}" "$$all"
+done
+"""
+
+/// Makes a new project in T3 Code's own folder and starts a thread in it. The name is the first
+/// argument, and the rest go to `t3 thread start`. It prints the folder first, then what T3 Code prints.
+priv const MAKE: str = """
+dir="$$HOME/.t3/projects/$$1"
+shift
+mkdir -p "$$dir" || exit 1
+t3 thread list --project "$$dir" >/dev/null 2>&1 || t3 project add --title "$$(basename "$$dir")" "$$dir" >/dev/null || exit 1
+printf 'lyla-folder %s\\n' "$$dir"
+exec t3 thread start --json "$$@" -- "$$dir" -
+"""
+
+priv const WATCH: str = """
+for id in "$$@"; do t3 thread show "$$id" --messages 1 --json 2>/dev/null; done
+"""
+
+/// Work for a coding agent. In an answer `project` is a folder or its name, and `thread` is empty for a new one.
+/// With `new`, `project` is the folder name of a project Lyla makes in T3 Code first.
+/// `id` names it while it waits for a yes.
+@derive(std.Json, Eq, Show)
+pub struct Job { pub project: str, pub thread: str = "", pub message: str, pub new: bool = false, pub id: str = "", pub provider: str = "", pub model: str = "", pub chat: str = "" }
+
+/// A project of T3 Code, with what its newest thread runs on.
+@derive(std.Json, Eq, Show)
+pub struct Project { pub folder: str, pub provider: str = "", pub model: str = "" }
+
+/// A thread in T3 Code. `state` is "working", "waiting" for an answer, "done" or "failed".
+@derive(std.Json, Eq, Show)
+pub struct Thread {
+    pub id: str
+    pub title: str
+    /// The project's folder.
+    pub project: str
+    pub state: str
+    pub link: str = ""
+    /// The newest message, for threads Lyla started.
+    pub said: str = ""
+    /// The conversation that asked for it, which hears how it ended.
+    pub chat: str = ""
+}
+
+@derive(std.Json)
+priv struct Listed {
+    threadId: str
+    title: str = ""
+    link: str = ""
+    status: str = ""
+    settled: bool = false
+    snoozed: bool = false
+    waitingForInput: bool = false
+    pendingRequestCount: u64 = 0
+    parentThreadId: Option<str> = .None
+    providerInstanceId: str = ""
+    model: str = ""
+}
+
+@derive(std.Json)
+priv struct Said { role: str = "", text: str = "" }
+
+@derive(std.Json)
+priv struct Detail { thread: Listed, messages: Vec<Said> = [] }
+
+@derive(std.Json)
+priv struct Started { threadId: str }
+
+pub fn threads_path(dir: str) -> str { std.path.join(dir, "threads.json") }
+
+/// The last part of a folder, which is how people name a project.
+pub fn base_name(path: str) -> str {
+    let out = ""
+    for part in path.split("/") { if !part.is_empty() { out = part.clone() } }
+    out
+}
+
+priv fn state_of(l: Listed) -> str {
+    if l.waitingForInput || l.pendingRequestCount > 0 { return "waiting" }
+    match l.status {
+        "completed" => "done"
+        "idle" => "done"
+        "failed" => "failed"
+        "error" => "failed"
+        "interrupted" => "failed"
+        "cancelled" => "failed"
+        "stopped" => "failed"
+        _ => "working"
+    }
+}
+
+/// The projects and open threads in what `LOOK` printed, or nothing when there is no T3 Code here.
+pub fn read_look(out: str) -> Option<(Vec<Project>, Vec<Thread>)> {
+    if out.starts_with(NO_T3) { return .None }
+    let found: Vec<Project> = []
+    let all: Vec<Thread> = []
+    let folder = ""
+    for line in out.lines() {
+        if line.starts_with(FOLDER) { folder = line[FOLDER.len()..].clone(); continue }
+        let got = match try std.json.decode<Vec<Listed>>(line) { .Ok(g) => g, .Err(_) => continue }
+        if found.any({ p => p.folder == folder }) { continue }
+        let new = Project { folder: folder.clone() }
+        if !got.is_empty() { new.provider = got[0].providerInstanceId.clone(); new.model = got[0].model.clone() }
+        found.push(move new)
+        for l in got {
+            // Settled ones are put away, and a child belongs to the agent that started it.
+            if l.settled || l.snoozed || l.parentThreadId is .Some(_) { continue }
+            all.push(Thread { id: l.threadId.clone(), title: l.title.clone(), project: folder.clone(), state: state_of(l), link: l.link.clone() })
+        }
+    }
+    .Some((move found, move all))
+}
+
+/// Takes in how Lyla's own threads are doing, and gives back the ones that just stopped working.
+pub fn read_watch(mut mine: Vec<Thread>, out: str) -> Vec<Thread> {
+    let news: Vec<Thread> = []
+    for line in out.lines() {
+        let d = match try std.json.decode<Detail>(line) { .Ok(d) => d, .Err(_) => continue }
+        for i in 0..mine.len() {
+            if mine[i].id != d.thread.threadId { continue }
+            let state = state_of(d.thread)
+            mine[i].link = d.thread.link.clone()
+            if !d.thread.title.is_empty() { mine[i].title = d.thread.title.clone() }
+            if state != "working" && !d.messages.is_empty() { mine[i].said = d.messages[d.messages.len() - 1].text.clone() }
+            if state != "working" && mine[i].state == "working" { news.push(Thread { state: state.clone(), ..mine[i].clone() }) }
+            mine[i].state = move state
+        }
+    }
+    news
+}
+
+/// The folder an answer meant: one of the known projects by path or by name, or a path as it is.
+/// A new project's folder name: small letters, digits and dashes, such as "video-animation".
+pub fn project_name(name: str) -> str {
+    let out = ""
+    for c: u32 in name.trim().chars() {
+        if out.len() >= 60 { break }
+        let low = if c >= 65 && c <= 90 { c + 32 } else { c }
+        if (low >= 97 && low <= 122) || (low >= 48 && low <= 57) { std.text.push_scalar(mut out, low) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+pub fn folder_of(projects: Vec<Project>, project: str) -> str {
+    let want = project.trim()
+    for p in projects { if p.folder == want { return want } }
+    for p in projects { if base_name(p.folder) == want { return p.folder.clone() } }
+    if want.starts_with("/") { want } else { "" }
+}
+
+/// Every thread worth showing: Lyla's own, then the others that are open.
+pub fn open_threads(s: State) -> Vec<Thread> {
+    let out: Vec<Thread> = []
+    for want in ["waiting", "working", "failed", "done"] {
+        for a in s.mine { if a.state == want { out.push(a.clone()) } }
+        for a in s.others { if a.state == want && !s.mine.any({ m => m.id == a.id }) { out.push(a.clone()) } }
+    }
+    out
+}
+
+// ---- One step at a time, between frames
+
+priv enum Task3 { Nothing, Looking, Watching, Starting(Job) }
+
+pub struct Work { doing: Task3, going: Option<Thought>, look: u64, watch: u64 }
+
+pub fn Work.new() -> Work { Work { doing: .Nothing, going: .None, look: 0, watch: 0 } }
+
+pub fn Work.stop(move w: Work) needs { std.sys.Process } {
+    let Work { going, .. } = move w
+    drop_thought(move going)
+}
+
+/// Starts what is due, or takes in what has finished.
+pub fn work(mut w: Work, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
+    try {
+        match move std.mem.replace(mut w.going, .None) {
+            .Some(t) => match check(move t) {
+                .Thinking { thought } => drop_thought(std.mem.replace(mut w.going, .Some(move thought)))
+                .Done { out, err } => heard_back(mut w, mut s, out, err)?
+            }
+            .None => next_step(mut w, mut s)?
+        }
+    } catch {
+        std.sys.IoError { path, kind } => s.error = "$path: ${kind.message()}"
+        std.Malformed { .. } => s.error = "One of the files in ${s.dir} is not readable text."
+        std.json.Bad { .. } => s.error = "One of the lists in ${s.dir} is not valid JSON."
+        ui.desktop.Error.Failed { message } => s.error = "I could not show a notification: $message"
+        ui.desktop.Error.InvalidInput { message } => s.error = "I could not show a notification: $message"
+        ui.desktop.Error.InvalidUrl { message } => s.error = "I could not show a notification: $message"
+        ui.desktop.Error.Unsupported => s.error = "This system does not show notifications."
+    }
+}
+
+priv fn shell_with(script: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", script.clone(), "lyla"]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd
+}
+
+priv fn next_step(mut w: Work, mut s: State) needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    if !s.launch.is_empty() {
+        let job = s.launch[0].clone()
+        s.launch.retain { j => j.id != job.id }
+        let model: Vec<str> = if job.model.is_empty() { [] } else { ["--provider", job.provider.clone(), "--model", job.model.clone()] }
+        let cmd = std.sys.command("t3")
+        if job.new {
+            let args: Vec<str> = [job.project.clone()]
+            for a in model { args.push(a.clone()) }
+            cmd = shell_with(MAKE, args)
+        } else {
+            // `--` keeps a name that starts with a dash from being read as an option. The message goes in on the input.
+            cmd.args = if job.thread.is_empty() { ["thread", "start", "--json"] } else { ["thread", "send", "--json"] }
+            for a in model { cmd.args.push(a.clone()) }
+            for a in ["--", if job.thread.is_empty() { job.project.clone() } else { job.thread.clone() }, "-"] { cmd.args.push(a.clone()) }
+        }
+        let t = run_child(cmd, job.message, T3_NS)?
+        w.doing = .Starting(move job)
+        drop_thought(std.mem.replace(mut w.going, .Some(move t)))
+        return
+    }
+    if now >= w.watch && s.mine.any({ a => a.state == "working" || a.state == "waiting" }) {
+        w.watch = now + WATCH_NS
+        let ids: Vec<str> = []
+        for a in s.mine { if a.state == "working" || a.state == "waiting" { ids.push(a.id.clone()) } }
+        w.doing = .Watching
+        drop_thought(std.mem.replace(mut w.going, .Some(run_child(shell_with(WATCH, ids), "", T3_NS)?)))
+        return
+    }
+    if now >= w.look || s.look {
+        w.look = now + LOOK_NS
+        s.look = false
+        w.doing = .Looking
+        drop_thought(std.mem.replace(mut w.going, .Some(run_child(shell_with(LOOK, s.settings.folders), "", T3_NS)?)))
+    }
+}
+
+priv fn heard_back(mut w: Work, mut s: State, out: str, err: str) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
+    match move std.mem.replace(mut w.doing, .Nothing) {
+        .Looking => {
+            s.has_t3 = false
+            s.looked = true
+            if read_look(out) is .Some(got) {
+                // Without one project T3 Code is not running, or has none yet.
+                s.has_t3 = !got.0.is_empty()
+                s.projects = got.0.clone()
+                s.others = got.1.clone()
+            }
+        }
+        .Watching => {
+            let before = s.mine.clone()
+            let news = read_watch(mut s.mine, out)
+            if s.mine != before { save_mine(s)? }
+            for a in news {
+                let how = match a.state { "waiting" => "needs an answer from you", "failed" => "stopped before it was done", _ => "is done" }
+                alert(s.dir, "${a.title} $how", if a.said.is_empty() { base_name(a.project) } else { first_line(a.said) })?
+                if chat_at(s, a.chat) is .Some(i) {
+                    s.chats[i].lines.push(Line { who: "t3", day: s.today.clone(), time: s.time.clone(), text: "T3 Code: **${one_line(a.title)}** $how.${if a.said.is_empty() { "" } else { "\n\n${a.said.trim()}" }}" })
+                }
+            }
+        }
+        .Starting(job) => {
+            // A new project comes with its folder on the first line.
+            let (made, body) = made_folder(out)
+            let id = match try std.json.decode<Started>(body) { .Ok(g) => g.threadId.clone(), .Err(_) => "" }
+            if id.is_empty() {
+                // Nothing started, so it is safe to try again with the model of the project's newest thread.
+                // A new project has no thread yet, so it takes the model of any project.
+                let used = s.projects.find({ p => (p.folder == job.project || job.new) && !p.model.is_empty() })
+                if err.contains("no default model") && job.model.is_empty() && used is .Some(p) {
+                    s.launch.push(Job { provider: p.provider.clone(), model: p.model.clone(), ..job.clone() })
+                    return
+                }
+                s.error = "T3 Code did not start that: ${if err.trim().is_empty() { "it gave no reason" } else { err.trim() }}"
+                return
+            }
+            let job = if made.is_empty() { job.clone() } else { Job { project: made.clone(), new: false, ..job.clone() } }
+            if !made.is_empty() && !s.settings.made.contains(made) { s.settings.made.push(made.clone()); s.settings_changed = true }
+            let old = s.mine.find({ a => a.id == id })
+            let title = match old { .Some(a) => a.title.clone(), .None => match s.others.find({ a => a.id == id }) { .Some(a) => a.title.clone(), .None => first_line(job.message) } }
+            s.mine.retain { a => a.id != id }
+            s.mine.push(Thread { id: move id, title: move title, project: job.project.clone(), state: "working", chat: job.chat.clone() })
+            if s.mine.len() > MINE_KEPT { s.mine = s.mine.slice(s.mine.len() - MINE_KEPT, s.mine.len()) }
+            save_mine(s)?
+            if made.is_empty() && !job.project.is_empty() && !s.projects.any({ p => p.folder == job.project }) && !s.settings.folders.contains(job.project) {
+                s.settings.folders.push(job.project.clone())
+                s.settings_changed = true
+            }
+            // T3 Code needs a moment before the thread says it is working.
+            w.watch = std.sys.Clock.now() + 5_000_000_000
+        }
+        .Nothing => {}
+    }
+}
+
+/// The folder `MAKE` printed, and the rest of what it printed. The folder is empty for other work.
+pub fn made_folder(out: str) -> (str, str) {
+    let body = out.trim()
+    if !body.starts_with(FOLDER) { return ("", body) }
+    let cut = body.find("\n") ?? body.len()
+    (body[FOLDER.len()..cut].trim(), body[cut..body.len()].trim())
+}
+
+priv fn save_mine(s: State) needs { std.sys.Fs } fails { std.sys.IoError } { write_whole(threads_path(s.dir), std.json.encode_pretty(s.mine))? }

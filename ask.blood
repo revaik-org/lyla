@@ -1,0 +1,32 @@
+/// Lyla without a window: `blood run lyla.ask.main -- "Plan my day"` asks one question in the
+/// same thread and prints the answer.
+namespace lyla.ask
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            // With the window or another Lyla at work this has no lock, and that one does not notice the new messages.
+            let lock = lyla.claim(lyla.home())?
+            defer lyla.let_go(move lock)
+            let s = lyla.open()?
+            lyla.say(mut s, std.text.join(std.os.args(), " "))
+            let going = lyla.act(mut s, .None)?
+            loop {
+                match move going {
+                    .None => break
+                    .Some(t) => match lyla.check(move t) {
+                        .Thinking { thought } => { std.time.sleep(std.time.millis(100)); going = .Some(move thought) }
+                        .Done { out, err } => { s.busy = false; going = lyla.act(mut s, .Some(lyla.read_answer(out, err)))? }
+                    }
+                }
+            }
+            if !s.error.is_empty() { std.sys.Stdio.eprintln(s.error); return 1 }
+            std.sys.Stdio.write_out("${lyla.last_line(s)}\n")?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("lyla: $path: ${kind.message()}"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("lyla: a file is not readable text"); 1 }
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("lyla: a plan is not valid JSON"); 1 }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+/// Lyla's hearing: the `ears` program holds the microphone and Parakeet, and this talks to it.
+namespace lyla
+
+/// One line from `ears`. `kind` is ready, level, words, done or error.
+@derive(std.Json, Eq, Show)
+pub struct Heard { pub kind: str, pub text: str = "", pub level: f32 = 0.0 }
+
+/// The running program, and the part of a line that has arrived so far.
+pub struct Ears { child: std.sys.IoChild, rest: std.bytes.Bytes }
+
+pub fn open_ears() -> Ears needs { std.sys.Process } fails { std.sys.IoError } {
+    Ears { child: std.sys.spawn_io(std.sys.command("ears"), std.sys.SpawnOptions.piped())?, rest: std.bytes.Bytes.new() }
+}
+
+/// Passes on a waiting order and takes in what was heard, without waiting for more.
+pub fn hear(mut s: State, move ears: Option<Ears>) -> Option<Ears> needs { std.sys.Process } {
+    let order = std.mem.take(mut s.order)
+    match move ears {
+        .None => {
+            if order != "start" { return .None }
+            match move try open_ears() {
+                .Ok(e) => tell_ears(mut s, move e, order)
+                .Err(e) => {
+                    s.hearing = .Off
+                    s.error = "I could not start listening: ${e.kind.message()}"
+                    .None
+                }
+            }
+        }
+        .Some(e) => tell_ears(mut s, move e, order)
+    }
+}
+
+priv fn tell_ears(mut s: State, move e: Ears, order: str) -> Option<Ears> needs { std.sys.Process } {
+    let alive = order.is_empty() || (try e.child.write_all(std.bytes.of_str("$order\n"))) is .Ok(_)
+    while alive {
+        match try e.child.read_stdout_within(mut e.rest, 0) {
+            .Ok(n) => if n == 0 { alive = false }
+            .Err(why) => { alive = why.kind is .TimedOut; break }
+        }
+    }
+    for h in take_lines(mut e.rest) { take_in(mut s, h) }
+    if alive { return .Some(move e) }
+    drop_ears(.Some(move e))
+    s.awake = false
+    if s.hearing != .Off { s.error = "My hearing stopped. Click me to try again." }
+    s.hearing = .Off
+    .None
+}
+
+/// The whole lines that have arrived. A line that is cut off waits for the rest of it.
+pub fn take_lines(mut rest: std.bytes.Bytes) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    let from = 0u64
+    for i in 0..rest.len() {
+        if rest.byte(i) != 10 { continue }
+        let line: Option<str> = try rest.to_str_range(from, i)
+        if (try std.json.decode<Heard>(line ?? "")) is .Ok(h) { out.push(h.clone()) }
+        from = i + 1
+    }
+    rest.consume(from)
+    out
+}
+
+pub fn drop_ears(move ears: Option<Ears>) needs { std.sys.Process } {
+    match move ears {
+        .Some(e) => { let Ears { child, .. } = move e; std.sys.IoChild.abort(move child) }
+        .None => {}
+    }
+}

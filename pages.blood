@@ -1,0 +1,314 @@
+/// Notes and Journal, laid out like PA's phone app: a list of cards, a calendar coloured by mood, and
+/// one note or day at a time to write in.
+namespace lyla
+
+priv const COLUMN: f32 = 720.0
+priv const WIDE: f32 = 920.0
+priv const MONTH_W: f32 = 340.0
+
+/// The orange button of PA's phone app, with its dark ring.
+priv fn primary(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let ring = v.style(ui.Style { pad: ui.Insets.all(3.0), radius: 13.0, bg: .Some(ink(0x6a2710)) })
+    let st = v.style(ui.Style { pad: ui.Insets.xy(18.0, 11.0), radius: 10.0, gradient: .Some(ui.Gradient { from: ink(0xff6b2c), to: ink(0xee4c14), vertical: true }), color: .Some(ink(0xffffff)), ..strong(15.0) })
+    v.row(key, ui.Box { w: .Hug, style: ring }) { mut v => v.button_styled("button", label, st, move msg) }
+}
+
+/// The day here at a moment that is written in UTC.
+pub fn day_here(at: str, zone: i64) -> str {
+    match try std.time.parse_rfc3339(at) { .Ok(t) => std.time.format_date(std.time.at_offset(t, zone).date), .Err(_) => "" }
+}
+
+/// "12 Dec" for 2026-12-12.
+pub fn day_month(day: str) -> str {
+    match try std.time.parse_date(day) { .Ok(d) => "${d.day.to_u64()} ${std.time.month_short(d.month)}", .Err(_) => "" }
+}
+
+/// "Sat 12 Dec" for 2026-12-12.
+pub fn short_day(day: str) -> str {
+    match try std.time.parse_date(day) { .Ok(d) => "${std.time.weekday_short(std.time.weekday(d))} ${day_month(day)}", .Err(_) => day.clone() }
+}
+
+/// Words and what stands between them, such as a mood and a place.
+priv fn joined(parts: Vec<str>) -> str { let out = parts.clone(); out.retain { p => !p.is_empty() }; std.text.join(out, " · ") }
+
+// ---- Notes
+
+/// The notes that match the search, newest first.
+pub fn found_notes(s: State) -> Vec<Note> {
+    let want = std.text.lower(s.find.trim())
+    let out = s.notes.clone()
+    out.retain { n => want.is_empty() || std.text.lower("${note_name(s, n)}\n${n.text}").contains(want) }
+    out
+}
+
+priv fn notes_page(s: State, mut v: ui.View<Msg>) {
+    if s.sheet is .Some(x) && x.tab == NOTES { sheet_page(s, mut v, x); return }
+    let big = v.style(serif(40.0))
+    let muted = v.style(words(15.0, MUTED))
+    let count = v.style(ui.Style { color: .Some(ink(0x3ecf9a)), ..strong(13.0) })
+    let count_box = v.style(ui.Style { pad: ui.Insets.xy(10.0, 5.0), radius: 8.0, bg: .Some(ui.Color.from_rgb(0x3ecf9a, 0.2)) })
+    let wide = std.f32.min(v.width() - 96.0, COLUMN)
+    v.col(TABS[NOTES], ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
+        v.spacer("above", .Fill, .Fixed(34.0))
+        v.row("top", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("count", ui.Box { w: .Hug, style: count_box }) { mut v => v.text("text", if s.notes.len() == 1 { "1 note" } else { "${s.notes.len()} notes" }, count) }
+            button(mut v, "pa", pa_label(s), false, .Pair)
+        }
+        v.text("heading", "Notes", big)
+        v.describe_heading()
+        v.row("find", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0), radius: 14.0, bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.1), ..words(16.0, if s.find.is_empty() { MUTED } else { TEXT }) })
+            v.field("field", "Search notes", s.find, ui.FieldSpec { h: .Fixed(44.0), style: st, follow_caret: true }) { move text => .Find(move text) }
+            primary(mut v, "new", "New note", .NewNote)
+        }
+        let all = found_notes(s)
+        if all.is_empty() { v.text("none", if s.notes.is_empty() { "No notes yet. Start one with New note." } else { "No note matches." }, muted) }
+        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v => for i in 0..all.len() { note_card(s, mut v, i, all[i], wide) } }
+        v.spacer("over_dock", .Fill, .Fixed(2.0))
+    }
+}
+
+priv fn note_card(s: State, mut v: ui.View<Msg>, i: u64, n: Note, w: f32) {
+    let box_st = v.style(ui.Style { pad: ui.Insets.all(18.0), radius: 20.0, hover_bg: .Some(ink(RAISED)), ..card() })
+    let head = v.style(strong(17.0))
+    let small = v.style(words(13.0, MUTED))
+    let body = words(15.0, MUTED)
+    let name = note_name(s, n)
+    v.col_ix(i, ui.Box { gap: 6.0, style: box_st }) { mut v =>
+        v.on_click(.Note(n.title.clone()))
+        v.describe_click_label("Open $name")
+        v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.text_box("name", fit(mut v, name, strong(17.0).font, w - 120.0), .Fill, .Hug, head)
+            v.text("date", day_month(day_here(n.at, s.zone)), small)
+        }
+        let lines = wrap(mut v, plain_text(n.text, 600), body.font, w - 38.0)
+        if lines.len() > 3 { lines.truncate(3); lines[2] = "${lines[2]}..." }
+        stacked(mut v, "start", lines, body, w - 38.0, 3.0)
+        let place = match pa_note_of(s, n.title) { .Some(k) => (s.pa.notes[k].place ?? "").clone(), .None => "" }
+        let links = links_of(n.text).len()
+        let about = joined([place, if links == 0 { "" } else if links == 1 { "1 link" } else { "$links links" }])
+        if !about.is_empty() { v.text("about", about, small) }
+    }
+}
+
+/// The start of a text as it reads, on one line and without the Markdown.
+pub fn plain_text(text: str, most: u64) -> str {
+    let out = ""
+    for p in parts_of(short(text, most * 2)) {
+        match p.body {
+            .Text { pieces, .. } => { for x in pieces { out.push(if x.text == "\n" { " " } else { x.text }) }; out.push(" ") }
+            .Fence { code, .. } => out.push("${code.replace("\n", " ")} ")
+            .Table { rows, .. } => for row in rows { for cell in row { for x in cell { out.push("${x.text} ") } } }
+            _ => {}
+        }
+    }
+    short(out.trim(), most)
+}
+
+// ---- One note or one day
+
+/// The page to write on. The words themselves are in the large text box, which `main` puts over `pen`.
+priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
+    let wide = std.f32.min(v.width() - 96.0, COLUMN)
+    let big = v.style(serif(30.0))
+    let muted = v.style(words(13.0, MUTED))
+    let line = v.style(ui.Style { bg: edge(0.08) })
+    v.col(TABS[x.tab], ui.Box { w: .Fixed(wide), h: .Fill, gap: 12.0 }) { mut v =>
+        v.spacer("above", .Fill, .Fixed(32.0))
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            round(mut v, "back", "chevron.left", if x.tab == NOTES { "Back to the notes" } else { "Back to the journal" }, true, .Close)
+            if x.tab == NOTES {
+                let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ink(if x.title.is_empty() { MUTED } else { TEXT })), ..serif(30.0) })
+                v.field("title", "Title", x.title, ui.FieldSpec { h: .Fixed(44.0), style: st, follow_caret: true }) { move text => .Title(move text) }
+            } else { v.text_box("title", if x.name == s.today { "Today" } else { short_day(x.name) }, .Fill, .Hug, big); v.describe_heading() }
+            v.text("state", if x.dirty { "Saving" } else if x.name.is_empty() || (x.tab == JOURNAL && x.base.is_empty()) { "" } else { "Saved" }, muted)
+            v.describe_live_polite()
+        }
+        if x.tab == JOURNAL {
+            let mood = mood_of(s, x.name)
+            let place = match s.pa.days.find({ d => d.day == x.name }) { .Some(d) => d.place ?? "", .None => "" }
+            v.row("moods", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                for i in 0..MOODS.len() {
+                    let on = mood == MOODS[i].0
+                    let st = v.style(ui.Style { pad: ui.Insets.xy(15.0, 8.0), corners: .Capsule, radius: 18.0, bg: .Some(ink(if on { ORANGE } else { CARD })), hover_bg: .Some(ink(if on { ORANGE } else { RAISED })), border_w: 1.0, border: if on { .Some(ink(ORANGE)) } else { edge(0.1) } })
+                    let text = v.style(ui.Style { color: .Some(ink(if on { BG } else { TEXT })), ..strong(14.0) })
+                    v.row_ix(i, ui.Box { w: .Hug, style: st }) { mut v =>
+                        v.on_click(.Mood(MOODS[i].0.clone()))
+                        v.describe_radio(on)
+                        v.describe_click_label(MOODS[i].0)
+                        v.text("text", MOODS[i].0, text)
+                    }
+                }
+                if !place.is_empty() { v.text("place", place, muted) }
+            }
+        }
+        v.row("tools", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("marks", ui.Box { w: .Hug, gap: 2.0 }) { mut v => for i in 0..MARKS.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v => tiny(mut v, "mark", MARKS[i].1, MARKS[i].0, .Mark(i)) } } }
+            v.row("does", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                if !x.text.trim().is_empty() { copy_button(mut v, x.text, s.copied, "Copy the text") }
+                if x.tab == NOTES && !x.name.is_empty() {
+                    if s.sure { button(mut v, "sure", if pa_note_of(s, x.name) is .Some(_) { "Really delete it, and its photos in PA?" } else { "Really delete it?" }, false, .Shred) } else { tiny(mut v, "delete", "trash", "Delete this note", .Shred) }
+                }
+            }
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.col("pen", ui.Box { h: .Fill }) { mut v => v.describe_image(pen_hint(s)) }
+        v.spacer("over_dock", .Fill, .Fixed(4.0))
+    }
+}
+
+// ---- Journal
+
+/// PA's mascot, with the face of a mood.
+priv fn mascot(s: State, mut v: ui.View<Msg>, mood: str, size: f32) {
+    let i = match MOODS.find_index({ m => m.0 == mood }) { .Some(i) => i + 1, .None => 0 }
+    if s.art is .Some(art) { v.image("face", ui.Size { w: size, h: size }, art.faces[i]) } else { v.spacer("face", .Fixed(size), .Fixed(size)) }
+}
+
+priv fn about_day(s: State, day: str) -> str {
+    joined([mood_of(s, day), match s.pa.days.find({ d => d.day == day }) { .Some(d) => d.place ?? "", .None => "" }])
+}
+
+/// A day's text for `markdown`. An entry's time is stored as a second level heading, and shows small and grey.
+priv fn day_text(s: State, day: str) -> str {
+    match s.journal.find({ p => p.title == day }) { .Some(p) => "\n${p.text}".replace("\n## ", "\n###### ").trim(), .None => "" }
+}
+
+priv fn journal_page(s: State, mut v: ui.View<Msg>) {
+    if s.sheet is .Some(x) && x.tab == JOURNAL { sheet_page(s, mut v, x); return }
+    let wide = std.f32.min(v.width() - 96.0, WIDE)
+    let left = wide - MONTH_W - 20.0
+    let big = v.style(serif(40.0))
+    let muted = v.style(words(15.0, MUTED))
+    v.scroll(TABS[JOURNAL], ui.Box { h: .Fill }) { mut v => v.col("center", ui.Box { align: .Center }) { mut v => v.col("column", ui.Box { w: .Fixed(wide), gap: 18.0, pad: ui.Insets { left: 0.0, top: 52.0, right: 0.0, bottom: 24.0 } }) { mut v =>
+        v.row("head", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("heading", "Journal", big)
+            v.describe_heading()
+            button(mut v, "pa", pa_label(s), false, .Pair)
+        }
+        v.row("top", ui.Box { gap: 20.0 }) { mut v => today_card(s, mut v, left); month_card(s, mut v) }
+        let month = month_of(s)
+        let days: Vec<str> = []
+        for p in s.journal { days.push(p.title.clone()) }
+        // A day can have a mood or photos and no words.
+        for d in s.pa.days { if !days.contains(d.day) { days.push(d.day.clone()) } }
+        for d in s.pa.picks { if d.mood is .Some(_) && !days.contains(d.day) { days.push(d.day.clone()) } }
+        days.retain { d => d.starts_with(month) && d != s.today }
+        days.sort_by { a, b => b.cmp(a) }
+        for day in days { entry(s, mut v, day, wide) }
+        if days.is_empty() {
+            let coming = s.pa.marks.any({ m => m.day.starts_with(month) && m.day != s.today })
+            v.text("none", if coming { "Bringing the entries of ${month_name(month)} from PA." } else { "Nothing written in ${month_name(month)}${if month == s.today[0..7] { " before today" } else { "" }}." }, muted)
+            if month > first_month(s) { button(mut v, "earlier", "Show the month before", false, .Month(-1)) }
+        }
+    } } }
+}
+
+/// "December 2026" for 2026-12.
+pub fn month_name(month: str) -> str {
+    match try std.time.parse_date("$month-01") { .Ok(d) => "${std.time.month_long(d.month)} ${month[0..4]}", .Err(_) => month.clone() }
+}
+
+priv fn today_card(s: State, mut v: ui.View<Msg>, w: f32) {
+    let box_st = v.style(ui.Style { pad: ui.Insets.all(18.0), radius: 20.0, ..card() })
+    let date = v.style(ui.Style { color: .Some(ink(ORANGE)), ..strong(13.0) })
+    let small = v.style(words(13.0, MUTED))
+    let muted = v.style(words(15.0, MUTED))
+    let cut = v.style(ui.Style { clip_children: true })
+    let text = day_text(s, s.today)
+    let has = written(s, s.today)
+    v.col("today", ui.Box { w: .Fixed(w), gap: 12.0, style: box_st }) { mut v =>
+        v.row("who", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            mascot(s, mut v, mood_of(s, s.today), 36.0)
+            v.col("what", ui.Box { gap: 1.0 }) { mut v =>
+                v.text("date", short_day(s.today), date)
+                let about = about_day(s, s.today)
+                if !about.is_empty() { v.text("about", about, small) }
+            }
+        }
+        // A long entry is cut off here. Its own page shows all of it.
+        if text.is_empty() { v.text("none", if has { "No words yet today." } else { "Nothing written yet today. One line is enough." }, muted) }
+        else { v.col("text", ui.Box { max_h: 190.0, style: cut }) { mut v => markdown(mut v, text, w - 38.0, s.copied) } }
+        v.row("does", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            let run = streak(s)
+            v.text("streak", if run > 1 { "$run days in a row" } else { "" }, muted)
+            primary(mut v, "write", if has { "Edit today" } else { "Write today's entry" }, .Write(s.today.clone()))
+        }
+    }
+}
+
+/// The month as a calendar. A written day has the colour of its mood, and a click opens the day.
+priv fn month_card(s: State, mut v: ui.View<Msg>) {
+    let box_st = v.style(ui.Style { pad: ui.Insets.all(18.0), radius: 20.0, ..card() })
+    let head = v.style(serif(24.0))
+    let tiny_text = v.style(centred(words(11.0, MUTED)))
+    let small = v.style(words(12.0, MUTED))
+    let month = month_of(s)
+    let cell = (MONTH_W - 38.0) / 7.0
+    v.col("month", ui.Box { w: .Fixed(MONTH_W), gap: 10.0, style: box_st }) { mut v =>
+        v.row("head", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("name", month_name(month), head)
+            v.describe_heading()
+            v.row("steps", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                round(mut v, "before", "chevron.left", "Previous month", month > first_month(s), .Month(-1))
+                round(mut v, "after", "chevron.right", "Next month", month < s.today[0..7], .Month(1))
+            }
+        }
+        v.row("weekdays", ui.Box {}) { mut v => for i in 0..DAYS.len() { v.col_ix(i, ui.Box { w: .Fixed(cell) }) { mut v => v.text_box("text", DAYS[i][0..1], .Fixed(cell), .Hug, tiny_text) } } }
+        let days = month_grid(month)
+        for week in 0..(days.len() + 6) / 7 {
+            v.row_at("week", week, ui.Box {}) { mut v =>
+                for i in week * 7..std.num.min(week * 7 + 7, days.len()) {
+                    let day = days[i]
+                    v.col_ix(i % 7, ui.Box { w: .Fixed(cell), align: .Center }) { mut v => if !day.is_empty() { day_mark(s, mut v, day) } }
+                }
+            }
+        }
+        v.row("moods", ui.Box { gap: 12.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..MOODS.len() {
+                let spot = v.style(ui.Style { corners: .Capsule, radius: 4.0, bg: .Some(ink(MOODS[i].1)) })
+                v.row_ix(i, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => v.rect("spot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: spot }); v.text("name", MOODS[i].0, small) }
+            }
+        }
+    }
+}
+
+priv fn day_mark(s: State, mut v: ui.View<Msg>, day: str) {
+    let has = written(s, day)
+    let mood = mood_of(s, day)
+    let open = day <= s.today
+    let color = match MOODS.find_index({ m => m.0 == mood }) { .Some(i) => MOODS[i].1, .None => ORANGE }
+    let st = v.style(ui.Style {
+        corners: .Capsule, radius: 17.0, border_w: 1.0, border: .Some(if day == s.today { ink(TEXT) } else { ui.Color.clear() })
+        bg: .Some(if has { ui.Color.from_rgb(color, 0.33) } else { ui.Color.clear() }), hover_bg: .Some(if !open { ui.Color.clear() } else if has { ui.Color.from_rgb(color, 0.55) } else { ink(PICKED) })
+    })
+    let text = v.style(ui.Style { opacity: if open { 1.0 } else { 0.5 }, ..words(13.0, if has || day == s.today { TEXT } else { MUTED }) })
+    v.col("day", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        if open { v.on_click(.Write(day.clone())) }
+        v.describe_click_label("${long_day(day)}${if mood.is_empty() { if has { ", written" } else { "" } } else { ", $mood" }}")
+        v.text("number", if day[8..9] == "0" { day[9..10] } else { day[8..10] }, text)
+    }
+}
+
+priv fn entry(s: State, mut v: ui.View<Msg>, day: str, w: f32) {
+    let line = v.style(ui.Style { bg: edge(0.08) })
+    let head = v.style(strong(17.0))
+    let small = v.style(words(13.0, MUTED))
+    let muted = v.style(words(15.0, MUTED))
+    v.col("entry $day", ui.Box { gap: 10.0 }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.row("head", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            mascot(s, mut v, mood_of(s, day), 36.0)
+            v.col("what", ui.Box { gap: 1.0 }) { mut v =>
+                v.text("date", short_day(day), head)
+                v.describe_heading()
+                let about = about_day(s, day)
+                if !about.is_empty() { v.text("about", about, small) }
+            }
+            button(mut v, "edit", "Edit", false, .Write(day.clone()))
+        }
+        let text = day_text(s, day)
+        if text.is_empty() { v.text("none", if mood_of(s, day).is_empty() { "Nothing written." } else { "A mood, and nothing written." }, muted) }
+        else { markdown(mut v, text, w, s.copied) }
+    }
+}

@@ -1,0 +1,45 @@
+/// Lyla's voice: the Mac's own `say` reads an answer aloud when the question was spoken.
+namespace lyla
+
+/// Starts reading what `s.to_say` asks for, stops when it asks for silence, and lets a finished reading go.
+pub fn speak(mut s: State, move going: Option<Thought>) -> Option<Thought> needs { std.sys.Process, std.sys.Clock } {
+    match std.mem.replace(mut s.to_say, .None) {
+        .Some(text) => {
+            drop_thought(move going)
+            if text.is_empty() { return .None }
+            // shortcut: `say` is macOS only, give Windows and Linux their own voice in the host layer.
+            let cmd = std.sys.command("/usr/bin/say")
+            cmd.args = ["-f", "-"]
+            return match try run_child(cmd, text, 600_000_000_000) { .Ok(t) => .Some(move t), .Err(_) => .None }
+        }
+        .None => {}
+    }
+    match move going {
+        .Some(t) => match check(move t) {
+            .Thinking { thought } => .Some(move thought)
+            .Done { .. } => .None
+        }
+        .None => .None
+    }
+}
+
+/// An answer as it sounds: without Markdown marks, link addresses or code.
+pub fn aloud(text: str) -> str {
+    let out = ""
+    let fenced = false
+    for line in text.lines() {
+        if line.trim().starts_with("```") { fenced = !fenced; continue }
+        if fenced || line.trim().starts_with("|") { continue }
+        out.push(line.replace("**", "").replace("__", "").replace("`", "").replace("#", "").trim())
+        out.push("\n")
+    }
+    // A link reads as its words.
+    loop {
+        let at = out.find("](") ?? break
+        let end = at + (out[at..out.len()].find(")") ?? (out.len() - at - 1)) + 1
+        let head = out[0..at].clone().replace("[", "")
+        let tail = out[end..out.len()].clone()
+        out = "$head$tail"
+    }
+    out.replace("[", "").replace("]", "").trim()
+}

@@ -1,0 +1,192 @@
+/// Lyla on the phone: PA passes messages between the owner's phone, browser or Telegram and this
+/// Mac. This Mac asks PA for them, so nothing here listens for connections. Off until switched on.
+namespace lyla
+
+priv const CALM_NS: u64 = 15_000_000_000
+priv const QUICK_NS: u64 = 3_000_000_000
+priv const QUICK_FOR_NS: u64 = 120_000_000_000
+priv const LATER_NS: u64 = 300_000_000_000
+
+/// A question on the phone with a yes and a no. `here` is false when only this Mac may answer it.
+@derive(std.Json, Eq, Show)
+pub struct Card { pub id: str, pub title: str, pub detail: str, pub yes: str, pub no: str, pub here: bool }
+
+@derive(std.Json, Eq, Show)
+pub struct Told { pub to: str, pub text: str, pub cards: Vec<Card> }
+
+@derive(std.Json, Eq, Show)
+pub struct Alert { pub title: str, pub text: str }
+
+@derive(std.Json, Eq, Show)
+priv struct PhoneThread { id: str, title: str, project: str, state: str, link: str }
+
+@derive(std.Json, Eq, Show)
+priv struct PhoneReport { title: str, at: str, text: str }
+
+@derive(std.Json, Eq, Show)
+priv struct Status { next: str, threads: Vec<PhoneThread>, reports: Vec<PhoneReport> }
+
+@derive(std.Json)
+priv struct Beat { name: str, thinking: bool, status: Option<Status>, answers: Vec<Told>, alerts: Vec<Alert> }
+
+@derive(std.Json)
+pub struct Asked { pub id: str, pub text: str }
+
+@derive(std.Json)
+pub struct Choice { pub card: str, pub choice: str }
+
+@derive(std.Json)
+priv struct Mail { messages: Vec<Asked> = [], choices: Vec<Choice> = [] }
+
+pub struct Phone {
+    going: Option<Thought>
+    next: u64
+    /// Until when to ask often.
+    quick: u64
+    /// Messages PA still waits for an answer to.
+    open: Vec<str>
+    /// The status PA has, and the one on its way.
+    sent: str
+    sending: str
+    /// The alerts on their way.
+    alerts: u64
+    /// The messages answered in the last round.
+    told: Vec<str>
+}
+
+pub fn Phone.new() -> Phone { Phone { going: .None, next: 0, quick: 0, open: [], sent: "", sending: "", alerts: 0, told: [] } }
+
+pub fn Phone.stop(move p: Phone) needs { std.sys.Process } {
+    let Phone { going, .. } = move p
+    drop_thought(move going)
+}
+
+pub fn outbox_path(dir: str) -> str { std.path.join(dir, "outbox.jsonl") }
+
+/// The name a card keeps for as long as it waits.
+pub fn card_id(r: Removal) -> str { "${r.kind}:${r.id}" }
+
+/// What waits for a yes, as the phone shows it.
+pub fn cards(s: State) -> Vec<Card> {
+    let out: Vec<Card> = []
+    for r in s.asks { out.push(Card { id: card_id(r), title: "Delete \"${r.title}\"?", detail: if r.kind == "note" { "The note and its photos go, on the Mac and in your PA account." } else { "It goes on the Mac and in your PA account." }, yes: "Delete", no: "Keep", here: true }) }
+    for j in s.starts { out.push(Card { id: j.id.clone(), title: job_title(s, j), detail: j.message.clone(), yes: "Start", no: "Not now", here: s.settings.phone_starts }) }
+    out
+}
+
+/// Answers for the messages PA waits on. One that failed says why, or the phone would wait for ever.
+pub fn answers(s: State, open: Vec<str>) -> Vec<Told> {
+    let out: Vec<Told> = []
+    for id in open {
+        let chat = match s.chats.find({ c => c.lines.any({ l => l.id == id }) }) { .Some(c) => c.lines.clone(), .None => continue }
+        let at = match chat.find_index({ l => l.id == id && l.who == "me" }) { .Some(i) => i, .None => continue }
+        let last = chat.len() - 1
+        if at < last && chat[at + 1].who == "lyla" { out.push(Told { to: id.clone(), text: chat[at + 1].text.clone(), cards: if at + 1 == last && s.asking == PHONE { cards(s) } else { [] } }) }
+        else if at < last { out.push(Told { to: id.clone(), text: "I went on to your next message.", cards: [] }) }
+        else if !s.busy && !s.ask && !s.error.is_empty() { out.push(Told { to: id.clone(), text: "I could not answer that. ${s.error}", cards: [] }) }
+    }
+    out
+}
+
+/// Takes in what PA passed on: the next message when Lyla is free, and yes or no to what she asked.
+pub fn take_mail(mut s: State, messages: Vec<Asked>, choices: Vec<Choice>) {
+    for c in choices { decide(mut s, c.card, c.choice == "yes", .Phone) }
+    for m in messages {
+        if s.busy || s.ask || s.hearing != .Off { return }
+        if s.chats.any({ c => c.lines.any({ l => l.id == m.id }) }) { continue }
+        say_as(mut s, m.text, m.id)
+    }
+}
+
+priv fn status_of(s: State) -> Status {
+    let next = match coming(s) { .Some(t) => "${t.time} ${t.task}", .None => "" }
+    let threads: Vec<PhoneThread> = []
+    for a in open_threads(s) { if threads.len() < 20 { threads.push(PhoneThread { id: a.id.clone(), title: a.title.clone(), project: base_name(a.project), state: a.state.clone(), link: a.link.clone() }) } }
+    let reports: Vec<PhoneReport> = []
+    for t in s.talks {
+        let text = last_said(t)
+        if text.is_empty() { continue }
+        reports.push(PhoneReport { title: t.name.clone(), at: run_of(s.runs, t.name).at, text: move text })
+    }
+    reports.sort_by { a, b => b.at.cmp(a.at) }
+    reports.truncate(5)
+    Status { next, threads, reports }
+}
+
+/// What still has to reach the owner's Telegram, oldest first.
+priv fn waiting_alerts(dir: str) -> Vec<Alert> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<Alert> = []
+    for line in read_or(outbox_path(dir), "")?.lines() {
+        if out.len() == 10 { break }
+        if (try std.json.decode<Alert>(line)) is .Ok(a) { out.push(a.clone()) }
+    }
+    out
+}
+
+/// Drops the first `n` alerts. The other Lyla process may add one in between, so both take a lock.
+pub fn drop_alerts(dir: str, n: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if n == 0 { return }
+    let lock = std.sys.Fs.lock_path(outbox_path(dir))?
+    let rest = ""
+    let seen = 0u64
+    let text: Option<str> = try read_or(outbox_path(dir), "")
+    if text is .Some(all) { for line in all.lines() { seen += 1; if seen > n { rest.push("$line\n") } } }
+    let wrote = try write_whole(outbox_path(dir), rest)
+    std.sys.Fs.Lock.release(move lock)
+    if wrote is .Err(e) { fail e }
+}
+
+/// Talks to PA when it is time to, or takes in what PA said.
+pub fn phone(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    try {
+        match move std.mem.replace(mut p.going, .None) {
+            .Some(t) => match check(move t) {
+                .Thinking { thought } => drop_thought(std.mem.replace(mut p.going, .Some(move thought)))
+                .Done { out, .. } => came_back(mut p, mut s, out)?
+            }
+            .None => beat(mut p, y, mut s)?
+        }
+    } catch {
+        std.sys.IoError { path, kind } => { s.phone_says = "$path: ${kind.message()}"; p.next = std.sys.Clock.now() + CALM_NS }
+        std.Malformed { .. } => { s.phone_says = "PA sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
+        std.json.Bad { .. } => { s.phone_says = "PA sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
+    }
+}
+
+priv fn beat(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if !s.settings.phone || !s.pa.on || y.token.is_empty() { s.phone_says = ""; return }
+    let told = answers(s, p.open)
+    let now = std.sys.Clock.now()
+    // A new answer goes out at once, and the same one again only in turn.
+    if now < p.next && !told.any({ t => !p.told.contains(t.to) }) { return }
+    p.told = []
+    for t in told { p.told.push(t.to.clone()) }
+    let status = status_of(s)
+    p.sending = std.json.encode(status)
+    let alerts = waiting_alerts(s.dir)?
+    p.alerts = alerts.len()
+    let b = Beat { name: s.mac.clone(), thinking: s.busy || s.ask, status: if p.sending == p.sent { .None } else { .Some(move status) }, answers: move told, alerts: move alerts }
+    drop_thought(std.mem.replace(mut p.going, .Some(call(ask_pa(y.at, y.token, "POST /api/laura/mac", .Some(std.json.encode(b))))?)))
+}
+
+priv fn came_back(mut p: Phone, mut s: State, out: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.json.Bad } {
+    let got = replies(out)
+    let r = if got.is_empty() { Reply { code: 0, body: "", token: "" } } else { got[0].clone() }
+    let now = std.sys.Clock.now()
+    if r.code != 200 {
+        s.phone_says = match r.code { 0 => "I can't reach PA, so I'll try again", 401 => "PA asks you to sign in again", 404 => "This PA is too old for the phone link", _ => "PA has a problem (error ${r.code})" }
+        p.next = now + if r.code == 0 { CALM_NS } else { LATER_NS }
+        // Without this, waiting answers would be sent again at once.
+        p.open = []
+        return
+    }
+    let mail = std.json.decode<Mail>(r.body)?
+    p.sent = p.sending.clone()
+    drop_alerts(s.dir, p.alerts)?
+    p.open = []
+    for m in mail.messages { p.open.push(m.id.clone()) }
+    take_mail(mut s, mail.messages, mail.choices)
+    if !mail.messages.is_empty() { p.quick = now + QUICK_FOR_NS }
+    p.next = now + if now < p.quick { QUICK_NS } else { CALM_NS }
+    s.phone_says = "Connected at ${s.time}"
+}

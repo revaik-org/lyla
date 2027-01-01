@@ -1,0 +1,117 @@
+/// The programs Lyla can think with. The commands follow T3 Code's one-shot text generation
+/// (github.com/pingdotgg/t3code, MIT, Copyright (c) 2026 T3 Tools Inc.). Claude and Codex hold the answer to
+/// the schema themselves; the others are asked for it, and the JSON is cut out of what they say. Only Claude can
+/// be limited to the web or to one Google account, so the agents that look there always use Claude.
+namespace lyla
+
+/// What thinks for one part of Lyla. An empty model is the program's own default.
+@derive(std.Json, Eq, Show)
+pub struct Brain { pub provider: str = "claude", pub model: str = "" }
+
+pub struct Provider {
+    pub id: str
+    pub name: str
+    /// The model slugs it offers, newest first, as T3 Code's catalogue names them on 2026-12-28.
+    pub models: Vec<str>
+    /// The program itself holds the answer to the schema.
+    pub schema: bool
+    /// It can be kept from every tool while it thinks. The others may still look things up on the web.
+    pub quiet: bool
+}
+
+pub fn providers() -> Vec<Provider> {
+    // shortcut: models without slugs in T3 Code's catalogue offer only the program's default, add theirs when known.
+    [
+        Provider { id: "claude", name: "Claude", models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5"], schema: true, quiet: true }
+        Provider { id: "codex", name: "Codex", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"], schema: true, quiet: true }
+        Provider { id: "gemini", name: "Gemini CLI", models: [], schema: false, quiet: false }
+        Provider { id: "cursor", name: "Cursor", models: [], schema: false, quiet: false }
+        Provider { id: "opencode", name: "OpenCode", models: [], schema: false, quiet: false }
+    ]
+}
+
+pub fn provider_of(id: str) -> Provider {
+    let all = providers()
+    match all.find({ p => p.id == id }) { .Some(p) => p.clone(), .None => all[0].clone() }
+}
+
+/// Runs every program but Claude in an empty folder of its own, so it cannot read or change Lyla's files.
+/// The first argument names the program, the second is the schema and the third the model. The question comes in on the input.
+priv const ASK: str = """
+p=$$1 schema=$$2 model=$$3
+d=$$(mktemp -d) || exit 1
+trap 'rm -rf "$$d"' EXIT
+cd "$$d" || exit 1
+cat > question
+printf '%s' "$$schema" > schema.json
+case $$p in
+codex)
+    # An empty table of MCP servers keeps the owner's own servers out. Web search is off unless asked for.
+    codex exec --ephemeral --skip-git-repo-check -s read-only -c 'mcp_servers={}' -c features.connectors=false -c features.plugins=false -c features.apps=false -c features.hooks=false $${model:+--model "$$model"} --output-schema schema.json --output-last-message answer - < question >/dev/null && cat answer ;;
+gemini)
+    # Its empty folder is new every time, so it is never one Gemini was told to trust.
+    gemini --skip-trust $${model:+-m "$$model"} -o json --approval-mode plan -p "$$(cat question)" ;;
+cursor)
+    cursor-agent -p --output-format json --mode plan $${model:+--model "$$model"} "$$(cat question)" ;;
+opencode)
+    OPENCODE_CONFIG_CONTENT='{"permission":{"edit":"deny","bash":"deny","webfetch":"deny"}}' opencode run $${model:+-m "$$model"} "$$(cat question)" ;;
+*)
+    echo "I do not know a program called $$p." >&2; exit 2 ;;
+esac
+"""
+
+/// The command that asks `b`, and what goes in on its input. `tools` are Claude's own flags, and only Claude reads them.
+pub fn asking(b: Brain, tools: Vec<str>, schema: str, system: str, prompt: str) -> (std.sys.Command, str) {
+    let p = provider_of(b.provider)
+    if p.id == "claude" {
+        let cmd = std.sys.command("claude")
+        cmd.args = ["-p", "--no-session-persistence", "--model", if b.model.is_empty() { "sonnet" } else { b.model.clone() }, "--output-format", "json", "--system-prompt", system.clone()]
+        for a in tools { cmd.args.push(a.clone()) }
+        cmd.args.push("--json-schema")
+        cmd.args.push(schema.clone())
+        return (move cmd, prompt.clone())
+    }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", ASK, "lyla", p.id.clone(), schema.clone(), b.model.clone()]
+    let input = "$system\n\n# The question\n\n$prompt"
+    if !p.schema { input.push("\n\nAnswer with only one JSON object that matches this JSON Schema, and nothing else:\n$schema\n") }
+    (move cmd, move input)
+}
+
+/// What a program other than Claude printed, in the shape Claude prints it, so one reader serves them all.
+pub fn as_claude(provider: str, out: str) -> str {
+    if provider.is_empty() || provider == "claude" { return out.clone() }
+    let text = reply_text(out)
+    match json_object(text) {
+        .Some(j) => "{\"is_error\":false,\"structured_output\":$j}"
+        .None => "{\"is_error\":true,\"result\":${std.json.encode(if text.trim().is_empty() { "${provider_of(provider).name} sent nothing." } else { text.trim() })}}"
+    }
+}
+
+@derive(std.Json)
+priv struct Printed { result: Option<str>, response: Option<str> }
+
+/// The words of the answer: Gemini prints them under `response`, Cursor under `result`, the others as they are.
+priv fn reply_text(out: str) -> str {
+    match try std.json.decode<Printed>(out.trim()) {
+        .Ok(s) => if s.response is .Some(r) { r.clone() } else if s.result is .Some(r) { r.clone() } else { out.clone() }
+        .Err(_) => out.clone()
+    }
+}
+
+/// From the first `{` to the last `}`, which also drops a Markdown fence around the JSON.
+pub fn json_object(text: str) -> Option<str> {
+    let from = text.find("{") ?? return .None
+    let to = text.rfind("}") ?? return .None
+    if to < from { return .None }
+    .Some(text[from..to + 1].clone())
+}
+
+/// What runs the chat.
+pub fn chat_brain(s: Settings) -> Brain { s.chat.clone() }
+
+/// What runs agent `a`. One on the web or in Google uses Claude, the only program that can be kept to that one source.
+pub fn agent_brain(s: Settings, a: Agent) -> Brain {
+    if a.source == "you" || s.agents.provider == "claude" { return s.agents.clone() }
+    Brain {}
+}

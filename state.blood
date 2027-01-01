@@ -1,0 +1,1120 @@
+/// What Lyla holds while she runs, and how each click or keystroke changes it. Nothing here
+/// touches a file or a process: `main` does that between frames.
+namespace lyla
+
+/// One message of a conversation, stored as one line of its file.
+@derive(std.Json, Eq, Show)
+pub struct Line {
+    pub who: str
+    pub day: str
+    pub time: str
+    pub text: str
+    /// PA's name for a message that came from the phone.
+    pub id: str = ""
+}
+
+/// A conversation with Lyla. Its messages have a file of their own, and `chats.json` holds the rest.
+@derive(Eq, Show)
+pub struct Chat {
+    pub id: str
+    /// Lyla names it with her first answer.
+    pub title: str = ""
+    pub pinned: bool = false
+    pub lines: Vec<Line> = []
+    /// How many lines are on disk. The rest are written after this frame.
+    pub saved: u64 = 0
+}
+
+/// A note, or a day of the journal, that is open for writing.
+@derive(Eq, Show)
+pub struct Sheet {
+    /// `NOTES` or `JOURNAL`.
+    pub tab: u64
+    /// Counts the sheets that were opened, because a new title changes the name.
+    pub nth: u64 = 0
+    /// Its file without the ending. Empty for a note that is not saved yet.
+    pub name: str = ""
+    pub title: str = ""
+    /// The title it has in its file's name, to tell a new one.
+    pub was: str = ""
+    pub text: str = ""
+    /// The file's text when it was last read or written.
+    pub base: str = ""
+    pub dirty: bool = false
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Task { pub time: str, pub task: str, pub done: bool }
+
+/// Something to do that belongs to no plan. It reminds on `due` at `time`, or at 09:00 without one.
+@derive(std.Json, Eq, Show)
+pub struct Todo {
+    pub title: str
+    pub due: str = ""
+    pub time: str = ""
+    /// "", "daily", "weekly" or "monthly".
+    pub repeat: str = ""
+    pub done: bool = false
+    pub done_on: str = ""
+    /// The rest comes from PA, and is empty until this to-do is in PA too.
+    pub id: str = ""
+    pub notes: str = ""
+    pub list: str = ""
+    /// Only counts with a day.
+    pub remind: bool = true
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Note {
+    pub title: str
+    pub text: str
+    /// When it last changed, as text that sorts by time.
+    pub at: str = ""
+}
+
+/// One card on a desk's board. `column` is one of its agent's columns.
+@derive(std.Json, Eq, Show)
+pub struct DeskCard {
+    pub title: str
+    pub column: str
+    /// GitHub Markdown.
+    pub note: str = ""
+    pub day: str = ""
+}
+
+/// The cards of one desk, by its agent's name.
+@derive(Eq, Show)
+pub struct Desk { pub name: str, pub cards: Vec<DeskCard> }
+
+/// A card as the model files or removes it. `desk` is the agent's name.
+@derive(std.Json, Eq, Show)
+pub struct Filing {
+    pub desk: str
+    pub title: str
+    pub column: str = ""
+    pub note: str = ""
+    pub day: str = ""
+}
+
+/// One thing an agent is working on.
+@derive(std.Json, Eq, Show)
+pub struct Item {
+    pub title: str
+    /// Where it stands, in a few words.
+    pub note: str = ""
+    pub done: bool = false
+}
+
+/// An agent: one job, one kind of access, its own schedule, tasks and conversation.
+/// `sees` never changes, because a private conversation must not reach an agent on the web.
+@derive(std.Json, Eq, Show)
+pub struct Agent {
+    pub name: str
+    /// What it does, in the owner's words or Lyla's.
+    pub ask: str
+    /// "web", "google" for Gmail and Google Calendar, or "you" for what Lyla keeps.
+    pub source: str = "web"
+    pub urls: Vec<str> = []
+    /// "", "daily" or "weekly".
+    pub every: str = ""
+    pub weekday: str = "Monday"
+    pub time: str = "08:00"
+    pub items: Vec<Item> = []
+    /// The symbol on its face, and its colours.
+    pub icon: str = "sparkles"
+    pub color: u64 = 0
+    /// "plan" for the planner, which looks after the plan and the to-dos.
+    pub board: str = ""
+    /// The columns of its board. An agent with columns is a desk.
+    pub columns: Vec<str> = []
+    /// When the schedule was set. Earlier times do not count as missed.
+    pub since: str = ""
+    /// When it was last asked for outside the schedule.
+    pub asked: str = ""
+    /// When the owner last looked at it.
+    pub seen: str = ""
+}
+
+/// An agent as Lyla makes or changes it in an answer.
+@derive(std.Json, Eq, Show)
+pub struct Hire {
+    pub name: str
+    pub job: str
+    pub sees: str = "web"
+    pub urls: Vec<str> = []
+    pub icon: str = "sparkles"
+    pub every: str = ""
+    pub weekday: str = "Monday"
+    pub time: str = "08:00"
+    pub tasks: Vec<str> = []
+    /// Run it right away.
+    pub now: bool = false
+    /// Makes it a desk. Empty leaves its columns as they are.
+    pub columns: Vec<str> = []
+}
+
+/// How an agent's last run went. `at` is when the last good one started, and `going` when the one at work did.
+@derive(std.Json, Eq, Show)
+pub struct Run { pub name: str, pub at: str = "", pub tried: str = "", pub error: str = "", pub going: str = "" }
+
+/// The newest part of a conversation with an agent, oldest first. `who` is "me" or "agent".
+@derive(Eq, Show)
+pub struct Talk { pub name: str, pub lines: Vec<Line> }
+
+/// A message to an agent that still has to reach its folder.
+@derive(Eq, Show)
+pub struct Sent { pub agent: str, pub at: str, pub text: str }
+
+/// What an agent sends back. The lists hold only what changed.
+@derive(std.Json, Eq, Show)
+pub struct Outcome {
+    pub report: str
+    /// Worth a notification.
+    pub news: bool = true
+    pub tasks: Vec<Item> = []
+    pub drop_tasks: Vec<str> = []
+    /// Only from the agent with the plan.
+    pub plan_day: str = ""
+    pub plan: Vec<Task> = []
+    pub todos: Vec<Todo> = []
+    /// Only from a desk, and only for its own board.
+    pub cards: Vec<Filing> = []
+    /// Which agent, filled in here and not by the model.
+    pub agent: str = ""
+}
+
+/// What the agents page shows: the form for a new one, T3 Code's threads, or one agent by name.
+@derive(Eq, Show)
+pub enum Open { New, Code, One(str) }
+
+/// One day of the journal.
+@derive(Eq, Show)
+pub struct Page { pub title: str, pub text: str }
+
+/// What the model sends back. `plan_day` is empty when the plan stays as it is.
+@derive(std.Json, Eq, Show)
+pub struct Answer {
+    pub reply: str
+    pub remember: Vec<str>
+    pub forget: Vec<str>
+    pub journal: str
+    pub plan_day: str
+    pub plan: Vec<Task>
+    pub todos: Vec<Todo> = []
+    pub drop_todos: Vec<str> = []
+    pub notes: Vec<Note> = []
+    pub drop_notes: Vec<str> = []
+    pub agents: Vec<Hire> = []
+    pub drop_agents: Vec<str> = []
+    pub cards: Vec<Filing> = []
+    pub drop_cards: Vec<Filing> = []
+    /// Work for coding agents. Nothing starts before the owner says yes.
+    pub threads: Vec<Job> = []
+    /// A name for the conversation.
+    pub title: str = ""
+    /// The first talk is over.
+    pub met: bool = false
+}
+
+/// What the owner switched on, and the T3 Code projects outside its own folder.
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    /// Pass messages between this Mac and PA's phone app.
+    pub phone: bool = false
+    /// A yes on the phone may start work in T3 Code.
+    pub phone_starts: bool = false
+    pub folders: Vec<str> = []
+    /// The T3 Code projects Lyla made, by folder.
+    pub made: Vec<str> = []
+    /// The first talk is over. Someone Lyla already remembers things about has met her.
+    pub met: bool = false
+    /// Answers to spoken questions are read aloud.
+    pub speak: bool = true
+    /// What runs the chat, and the agents that look at what Lyla keeps.
+    pub chat: Brain = Brain {}
+    pub agents: Brain = Brain {}
+    /// The address of a PA of one's own. Empty for the usual one.
+    pub pa: str = ""
+}
+
+/// What waits for a yes, kept so that it outlives a restart.
+@derive(std.Json, Eq, Show)
+pub struct Waiting { pub asks: Vec<Removal> = [], pub starts: Vec<Job> = [], pub chat: str = "" }
+
+/// A to-do or note in PA that Lyla was asked to remove. `kind` is "todo" or "note".
+@derive(std.Json, Eq, Show)
+pub struct Removal { pub kind: str, pub id: str, pub title: str }
+
+/// One thing Lyla did with an answer, and the page or agent that shows it.
+@derive(Eq, Show)
+pub struct Deed { pub tab: u64, pub text: str, pub agent: str = "" }
+
+/// Where a yes or no was given.
+@derive(Copy, Eq, Show)
+pub enum Place { Here, Phone }
+
+/// What the microphone is doing. `Ending` waits for the last words.
+@derive(Copy, Eq, Show)
+pub enum Hearing { Off, On, Ending }
+
+/// The pictures behind the home screen, once the window has them.
+@derive(Copy)
+pub struct Art { pub glow: ui.ImageId, pub aura: ui.ImageId, pub orb: ui.ImageId, pub logo: ui.ImageId, pub mint: ui.ImageId, pub warm: ui.ImageId, pub faces: [ui.ImageId; 5] }
+
+pub struct State {
+    pub dir: str
+    pub today: str
+    pub heading: str = ""
+    pub time: str = ""
+    /// `time` with seconds.
+    pub clock: str = ""
+    /// Seconds from UTC to here.
+    pub zone: i64 = 0
+    pub character: str = ""
+    pub memory: Vec<str> = []
+    pub chats: Vec<Chat> = []
+    /// The conversation that is open. Empty for a new one.
+    pub here: str = ""
+    /// The conversation Lyla answers, or answered last.
+    pub asking: str = ""
+    pub chats_changed: bool = false
+    /// Conversations and notes that were deleted, whose files have to move out of the way.
+    pub dropped: Vec<str> = []
+    pub binned: Vec<str> = []
+    /// The conversation whose Delete was pressed once.
+    pub sure_chat: str = ""
+    /// What the owner looks for among the conversations, and among the notes.
+    pub seek: str = ""
+    pub find: str = ""
+    /// The list of conversations is hidden.
+    pub narrow: bool = false
+    /// Which of `THEMES` the empty conversation shows.
+    pub theme: u64 = 0
+    /// Give up on the answer that is on its way, after this frame.
+    pub stop: bool = false
+    /// Put the caret in the large text box after this frame.
+    pub focus: bool = false
+    /// How tall the words in that box are.
+    pub tall: f32 = 0.0
+    /// One of `MARKS` for the words picked in it, after this frame.
+    pub mark: Option<u64> = .None
+    pub plan: Vec<Task> = []
+    pub todos: Vec<Todo> = []
+    pub agents: Vec<Agent> = []
+    pub desks: Vec<Desk> = []
+    pub notes: Vec<Note> = []
+    /// The journal of `month`, and today, newest first.
+    pub journal: Vec<Page> = []
+    /// Every day with a file, oldest first.
+    pub days: Vec<str> = []
+    /// The month the journal shows, as YYYY-MM. Empty for this one.
+    pub month: str = ""
+    /// Older months the owner looked at, so a sync brings those too.
+    pub months: Vec<str> = []
+    pub sheet: Option<Sheet> = .None
+    /// How many were opened so far.
+    pub sheets: u64 = 0
+    /// Sheets that were closed and still have to be written.
+    pub closed: Vec<Sheet> = []
+    pub runs: Vec<Run> = []
+    pub talks: Vec<Talk> = []
+    /// Which of `TABS` is open.
+    pub tab: u64 = 0
+    /// What the agents page shows, and which side of the agent: 0 what it looks after, 1 the conversation, 2 its settings.
+    pub open: Open = .One("")
+    pub side: u64 = 0
+    /// The title of the card that is open on a desk, or empty for the board.
+    pub card: str = ""
+    /// Delete was pressed once.
+    pub sure: bool = false
+    pub sent: Vec<Sent> = []
+    /// Agents that were deleted, whose folders have to move out of the way.
+    pub gone: Vec<str> = []
+    pub art: Option<Art> = .None
+    pub hearing: Hearing = .Off
+    /// Parakeet has loaded.
+    pub awake: bool = false
+    /// What the last answer changed, until the next question.
+    pub deeds: Vec<Deed> = []
+    /// What Lyla has heard so far.
+    pub heard: str = ""
+    /// The latest loudness readings, 0 to 1.
+    pub levels: Vec<f32> = []
+    /// What to tell the listening program after this frame: "start", "stop" or "cancel".
+    pub order: str = ""
+    /// Counts ticks while she thinks, for the slow breathing.
+    pub beat: u64 = 0
+    /// A link to open in the browser after this frame.
+    pub link: str = ""
+    /// Text for the clipboard after this frame.
+    pub copy: str = ""
+    /// What was just copied, for the check mark on its button.
+    pub copied: str = ""
+    /// Which of `SECTIONS` the settings show.
+    pub section: u64 = 0
+    /// The fact whose Forget was pressed once.
+    pub forget: Option<u64> = .None
+    pub memory_changed: bool = false
+    /// Show Lyla's folder in Finder after this frame.
+    pub reveal: bool = false
+    /// The app this runs from. Empty when it cannot be started by itself, as in a test.
+    pub app: str = ""
+    /// It keeps working when the window is closed.
+    pub stays: bool = false
+    /// That is being switched on or off.
+    pub staying: bool = false
+    pub draft: str = ""
+    pub error: str = ""
+    /// When to do the chores again, on the monotonic clock.
+    pub next_chores: u64 = 0
+    /// When to write the open sheet again, on the same clock.
+    pub next_write: u64 = 0
+    /// What the large text box says while it is empty.
+    pub hint: str = ""
+    pub plan_changed: bool = false
+    pub todos_changed: bool = false
+    pub agents_changed: bool = false
+    pub desks_changed: bool = false
+    /// What this Mac and PA last agreed on.
+    pub pa: Pa = Pa {}
+    pub pa_changed: bool = false
+    /// What to do about PA after this frame: "in", "out" or "sync".
+    pub pa_want: str = ""
+    /// How PA is doing, in a few words.
+    pub pa_says: str = ""
+    pub pa_busy: bool = false
+    /// PA no longer accepts the sign-in.
+    pub pa_locked: bool = false
+    /// Removals that wait for the owner's yes, until the next question.
+    pub asks: Vec<Removal> = []
+    /// Work for T3 Code that waits for the same.
+    pub starts: Vec<Job> = []
+    pub waiting_changed: bool = false
+    /// Work with a yes, to start after this frame.
+    pub launch: Vec<Job> = []
+    /// T3 Code runs on this Mac and has a project.
+    pub has_t3: bool = false
+    /// Lyla has looked for it.
+    pub looked: bool = false
+    pub projects: Vec<Project> = []
+    /// The threads Lyla started, and the other open ones.
+    pub mine: Vec<Thread> = []
+    pub others: Vec<Thread> = []
+    /// Look at T3 Code again after this frame.
+    pub look: bool = false
+    pub settings: Settings = Settings {}
+    /// The last question came from the microphone.
+    pub spoke: bool = false
+    /// What to read aloud next. An empty text stops her.
+    pub to_say: Option<str> = .None
+    pub settings_changed: bool = false
+    /// How the phone link is doing, in a few words.
+    pub phone_says: str = ""
+    /// Where clicks in the menu bar arrive, or -1 before the window has one.
+    pub menu: i32 = -1
+    /// What this Mac is called on the phone.
+    pub mac: str = "Mac"
+    /// A question is waiting to go to the model.
+    pub ask: bool = false
+    /// The model is working on an answer.
+    pub busy: bool = false
+    /// The chat was opened or has something new, so show its end.
+    pub scroll: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg { Draft(str), Send, Say, NewChat, Chat(str), Pin(str), Drop(str), Seek(str), Look, Rail, Theme(u64), Suggest(str), Stop, NewNote, Note(str), Write(str), Title(str), Body(str), Close, Shred, Mood(str), Month(i64), Find(str), Mark(u64), Talk, Hush, Toggle(u64), Finish(u64), Card(str), Move(str), Discard, Meet(str), Hire, Code, Side(u64), Go, Add(u64), Item(u64), Every(str), Day(str), Shift(i64), Fire, Show(u64), Open(str), Copy(str), Settings(u64), Forget(u64), Reveal, Stay, Retry, Pair, Unpair, Remove(u64), Keep(u64), Start(u64), Skip(u64), Phone, PhoneStarts, Speak, ChatWith(str), ChatModel(str), AgentsWith(str), AgentsModel(str), Tick }
+
+pub const TABS: [str; 5] = ["Talk", "Chat", "Agents", "Notes", "Journal"]
+pub const CHAT: u64 = 1
+pub const AGENTS: u64 = 2
+pub const NOTES: u64 = 3
+pub const JOURNAL: u64 = 4
+/// Not in the dock's row of pages: the gear next to them opens it.
+pub const SETTINGS: u64 = 5
+/// The settings' sections, each with its symbol.
+pub const SECTIONS: [(str, str); 6] = [("General", "gearshape"), ("Account and phone", "person.crop.circle"), ("Connections", "link"), ("Models", "cpu"), ("Memory", "brain"), ("About", "info.circle")]
+pub const MODELS: u64 = 3
+pub const MEMORY: u64 = 4
+/// `build.sh` reads it for the app, too.
+pub const VERSION: str = "0.1.0"
+priv const BARS: u64 = 30
+
+pub const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+pub const INTERVIEW: str = "Interview me so you get to know me better."
+
+/// What an empty conversation suggests: a subject, its symbol, and things to ask.
+pub const THEMES: [(str, str, [str; 4]); 4] = [
+    ("Plan", "calendar", ["Plan my day", "What is still open from this week?", "What should I do first right now?", "Remind me at 17:00 to stretch"]),
+    ("Reflect", "book", ["Interview me so you get to know me better", "I want to talk through my day", "What do I keep putting off?", "Look back over my week"]),
+    ("Create", "sparkles", ["Give me a video I can shoot today", "Write an opening line for my next video", "Turn my last note into a post", "Help me write a message to a client who has gone quiet"]),
+    ("Set up", "wand.and.stars", ["What can you do for me?", "What do you know about me?", "Make an agent that follows the news in my field", "Check my email every morning"]),
+]
+
+/// The conversation that messages from the phone go to.
+pub const PHONE: str = "phone"
+/// The one from before there were several. It keeps its old file.
+pub const FIRST: str = "first"
+
+/// What the buttons over a note do to the picked words, each with its symbol.
+pub const MARKS: [(str, str); 5] = [("Bold", "bold"), ("Italic", "italic"), ("Heading", "textformat.size"), ("Bullet list", "list.bullet"), ("Quote", "text.quote")]
+/// PA's moods, each with its colour. The faces come in the same order, after the one without a mood.
+pub const MOODS: [(str, u32); 4] = [("Calm", 0x3ecf9a), ("Focused", 0xff6b2c), ("Tired", 0x9f85ff), ("Low", 0x3d7bff)]
+
+/// Agents to start with. The first three are there from the beginning.
+pub fn starters() -> Vec<Agent> {
+    [
+        Agent { name: "Planner", source: "you", board: "plan", icon: "calendar", color: 0, time: "07:30", ask: "Plan my day and keep my to-dos realistic. Build each day from my goals, what is left from the days before, and what is fixed." },
+        Agent { name: "Videos", columns: ["Ideas", "Shot", "Posted"], icon: "video", color: 1, ask: "Help me post videos regularly. Look up which formats and openings work right now, and suggest specific videos I can shoot this week." },
+        Agent { name: "Research", icon: "globe", color: 2, ask: "Look into whatever I ask on the web, and tell me what matters, with links." },
+        Agent { name: "Morning brief", source: "google", icon: "envelope", color: 3, every: "daily", ask: "Tell me what is in my calendar today, which emails need a reply from me, and anything else that cannot wait." },
+        Agent { name: "Weekly review", source: "you", icon: "chart.bar", color: 4, every: "weekly", weekday: "Sunday", time: "18:00", ask: "Look back over my week: what moved, what slipped and why, and the one thing to change next week." },
+    ]
+}
+
+pub fn agent_at(s: State, name: str) -> Option<u64> { s.agents.find_index({ a => a.name == name }) }
+
+/// The agent on the agents page. Without a choice it is the first one.
+pub fn opened(s: State) -> Option<u64> {
+    match s.open {
+        .One(name) => if name.is_empty() && !s.agents.is_empty() { .Some(0) } else { agent_at(s, name) }
+        _ => .None
+    }
+}
+
+/// The agent with this board, such as the "plan", or an empty string.
+pub fn keeper(s: State, board: str) -> str { if s.agents.find({ a => a.board == board }) is .Some(a) { a.name.clone() } else { "" } }
+
+/// The agent the text box talks to. Everywhere else, and in an agent's settings, it is Lyla.
+/// The cards on an agent's desk.
+pub fn cards_of(s: State, name: str) -> Vec<DeskCard> { if s.desks.find({ d => d.name == name }) is .Some(d) { d.cards.clone() } else { [] } }
+
+/// The first card of a desk's first column that has any.
+pub fn top_card(s: State, a: Agent) -> Option<DeskCard> {
+    let cards = cards_of(s, a.name)
+    for column in a.columns { if cards.find({ c => c.column == column }) is .Some(c) { return .Some(c.clone()) } }
+    .None
+}
+
+/// Changes the open card on the open desk.
+priv fn on_card(mut s: State, change: (mut Vec<DeskCard>, u64, Agent) -> ()) {
+    let i = match opened(s) { .Some(i) => i, .None => return }
+    let name = s.agents[i].name.clone()
+    let d = match s.desks.find_index({ x => x.name == name }) { .Some(d) => d, .None => return }
+    let k = match s.desks[d].cards.find_index({ c => c.title == s.card }) { .Some(k) => k, .None => return }
+    change(mut s.desks[d].cards, k, s.agents[i].clone())
+    s.desks_changed = true
+}
+
+pub fn talking_to(s: State) -> Option<u64> { if s.tab == AGENTS && s.side != 2 { opened(s) } else { .None } }
+
+/// Whether the text box can take a message now.
+pub fn free(s: State) -> bool { talking_to(s) is .Some(_) || !(s.busy || s.ask) }
+
+/// Whether an agent is at work, or about to be.
+pub fn working(a: Agent, r: Run) -> bool { !r.going.is_empty() || (a.asked > r.at && a.asked > r.tried) }
+
+/// Whether an agent has said something since the owner last looked.
+pub fn unread(s: State, a: Agent) -> bool { run_of(s.runs, a.name).at > a.seen }
+
+/// Sends words to whoever the open page talks to.
+priv fn pass_on(mut s: State, text: str) {
+    let clean = text.trim()
+    if clean.is_empty() { return }
+    if talking_to(s) is .Some(i) {
+        let at = now(s)
+        let name = s.agents[i].name.clone()
+        s.agents[i].asked = at.clone()
+        s.agents_changed = true
+        let line = Line { who: "me", day: s.today.clone(), time: s.time.clone(), text: clean.clone() }
+        if s.talks.find_index({ t => t.name == name }) is .Some(k) { s.talks[k].lines.push(move line) } else { s.talks.push(Talk { name: name.clone(), lines: [move line] }) }
+        s.sent.push(Sent { agent: move name, at: move at, text: move clean })
+        s.side = 1
+        s.scroll = true
+        s.error = ""
+        s.next_chores = 0
+        return
+    }
+    if s.tab == AGENTS {
+        if s.open is .New { say(mut s, "Make me a new agent. $clean"); return }
+        if opened(s) is .Some(i) { say(mut s, "Change my agent \"${s.agents[i].name}\". $clean"); return }
+    }
+    say(mut s, clean)
+}
+
+priv fn look_at(mut s: State, move open: Open) {
+    s.tab = AGENTS
+    s.open = move open
+    s.side = 0
+    s.card = ""
+    s.sure = false
+    s.scroll = true
+    if opened(s) is .Some(i) && unread(s, s.agents[i]) { s.agents[i].seen = now(s); s.agents_changed = true }
+}
+
+/// Changes the schedule of the open agent. It starts with the next time, not with one that passed today.
+priv fn plan_runs(mut s: State, change: (mut Agent) -> ()) {
+    if opened(s) is .Some(i) {
+        change(mut s.agents[i])
+        s.agents[i].since = now(s)
+        s.agents_changed = true
+    }
+}
+
+/// A time as HH:MM, moved by some minutes around the clock.
+pub fn shift(t: str, by: i64) -> str {
+    let m = ((minutes(t).to_i64() + by + 1440) % 1440).to_u64()
+    let hours = m / 60
+    let rest = m % 60
+    "${if hours < 10 { "0" } else { "" }}$hours:${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+pub fn say(mut s: State, text: str) {
+    let clean = text.trim()
+    if s.busy || s.ask || clean.is_empty() { return }
+    // Outside the chat there is no conversation to go on with, so it starts one.
+    if s.tab != CHAT { s.here = "" }
+    say_as(mut s, clean, "")
+    s.here = s.asking.clone()
+    s.tab = CHAT
+    s.scroll = true
+}
+
+/// The last thing said in the conversation Lyla answers.
+pub fn last_line(s: State) -> str { let lines = lines_of(s, s.asking); if lines.is_empty() { "" } else { lines[lines.len() - 1].text.clone() } }
+
+pub fn chat_at(s: State, id: str) -> Option<u64> { s.chats.find_index({ c => c.id == id }) }
+
+/// The messages of a conversation, or none when it has not started.
+pub fn lines_of(s: State, id: str) -> Vec<Line> { if chat_at(s, id) is .Some(i) { s.chats[i].lines.clone() } else { [] } }
+
+/// The question that has no answer, after a problem.
+pub fn unanswered(s: State) -> bool {
+    let lines = lines_of(s, s.asking)
+    !lines.is_empty() && lines[lines.len() - 1].who == "me"
+}
+
+/// A conversation's name: Lyla's, or how it starts.
+pub fn chat_name(c: Chat) -> str {
+    if !c.title.is_empty() { c.title.clone() } else if c.lines.is_empty() { "New chat" } else { one_line(c.lines[0].text) }
+}
+
+/// When a conversation last had a message, as text that sorts by time.
+pub fn chat_time(c: Chat) -> str { if c.lines.is_empty() { "" } else { let l = c.lines[c.lines.len() - 1]; "${l.day} ${l.time}" } }
+
+/// The conversations as the list shows them: under a heading for each stretch of time, the newest first.
+pub fn grouped(s: State) -> Vec<(str, Vec<u64>)> {
+    let want = std.text.lower(s.seek.trim())
+    let order: Vec<u64> = []
+    for i in 0..s.chats.len() {
+        let c = s.chats[i]
+        if want.is_empty() || std.text.lower(chat_name(c)).contains(want) || c.lines.any({ l => std.text.lower(l.text).contains(want) }) { order.push(i) }
+    }
+    order.sort_by { a, b => chat_time(s.chats[b]).cmp(chat_time(s.chats[a])) }
+    let out: Vec<(str, Vec<u64>)> = []
+    for pinned in [true, false] {
+        for i in order {
+            let c = s.chats[i]
+            if c.pinned != pinned { continue }
+            let at = chat_time(c)
+            let name = if pinned { "Pinned" } else if at >= s.today { "Today" } else if at >= back(s.today, 1) { "Yesterday" } else if at >= back(s.today, 7) { "Last 7 days" } else if at >= back(s.today, 30) { "Last 30 days" } else { "Older" }
+            if out.find_index({ g => g.0 == name }) is .Some(k) { out[k].1.push(i) } else { out.push((name, [i])) }
+        }
+    }
+    out
+}
+
+/// The day some days before another, both as YYYY-MM-DD.
+pub fn back(day: str, by: i64) -> str { match try std.time.parse_date(day) { .Ok(d) => std.time.format_date(std.time.add_days(d, -by)), .Err(_) => day.clone() } }
+
+/// Puts something Lyla says into the conversation she was asked in, unless that one is gone.
+pub fn reply(mut s: State, text: str) {
+    if chat_at(s, s.asking) is .Some(i) { s.chats[i].lines.push(Line { who: "lyla", day: s.today.clone(), time: s.time.clone(), text: text.trim() }) }
+}
+
+/// Puts a message in the open conversation or a new one. One from the phone has PA's `id`, goes to a
+/// conversation of its own, and leaves the open page alone.
+pub fn say_as(mut s: State, text: str, id: str) {
+    let chat = if !id.is_empty() { PHONE } else { s.here.clone() }
+    if chat.is_empty() {
+        // The name becomes a file name.
+        chat = "${s.today} ${s.clock.replace(":", ".")}".trim()
+        while chat_at(s, chat) is .Some(_) { chat.push("x") }
+    }
+    if chat_at(s, chat) is .None {
+        s.chats.push(Chat { id: chat.clone(), title: if chat == PHONE { "From your phone" } else { "" } })
+        s.chats_changed = true
+    }
+    s.asking = chat.clone()
+    if chat_at(s, chat) is .Some(i) { s.chats[i].lines.push(Line { who: "me", day: s.today.clone(), time: s.time.clone(), text: text.trim(), id: id.clone() }) }
+    s.error = ""
+    s.deeds = []
+    s.asks = []
+    s.starts = []
+    s.waiting_changed = true
+    s.ask = true
+    s.scroll = s.tab == CHAT && s.here == chat
+}
+
+/// Whether the newest question came from the phone.
+pub fn from_phone(s: State) -> bool {
+    let lines = lines_of(s, s.asking)
+    for back in 0..lines.len() {
+        let l = lines[lines.len() - 1 - back]
+        if l.who == "me" { return !l.id.is_empty() }
+    }
+    false
+}
+
+// ---- Notes and the journal
+
+/// Leaves the sheet. What was typed is written after this frame.
+priv fn put_away(mut s: State) {
+    if s.sheet is .Some(x) { s.closed.push(x.clone()) }
+    s.sheet = .None
+    s.sure = false
+}
+
+priv fn put_out(mut s: State, x: Sheet) {
+    put_away(mut s)
+    s.sheets += 1
+    s.sheet = .Some(Sheet { nth: s.sheets, ..x.clone() })
+    s.tab = x.tab
+}
+
+/// The note in PA behind a file here.
+pub fn pa_note_of(s: State, file: str) -> Option<u64> { s.pa.notes.find_index({ n => n.file == file }) }
+
+/// How a note is called: its title in PA, which can hold what a file name cannot, or its file.
+pub fn note_name(s: State, n: Note) -> str {
+    let old = pa_note_of(s, n.title)
+    if old is .Some(i) {
+        let p = s.pa.notes[i]
+        if !p.renamed.is_empty() { return p.renamed.clone() }
+        if !p.title.is_empty() { return p.title.clone() }
+    }
+    n.title.clone()
+}
+
+/// The mood of a day, or an empty string. One picked here counts before PA has heard of it.
+pub fn mood_of(s: State, day: str) -> str {
+    if s.pa.picks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
+    if s.pa.days.find({ d => d.day == day }) is .Some(d) { return d.mood ?? "" }
+    if s.pa.marks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
+    ""
+}
+
+/// Whether a day has words or a mood.
+pub fn written(s: State, day: str) -> bool { s.days.contains(day) || s.pa.marks.any({ m => m.day == day }) || !mood_of(s, day).is_empty() }
+
+/// How many days in a row have an entry, up to today or yesterday.
+pub fn streak(s: State) -> u64 {
+    let day = if written(s, s.today) { s.today.clone() } else { back(s.today, 1) }
+    let n = 0u64
+    while written(s, day) && n < 10000 { n += 1; day = back(day, 1) }
+    n
+}
+
+/// The month the journal shows, as YYYY-MM.
+pub fn month_of(s: State) -> str { if s.month.is_empty() { s.today[0..7].clone() } else { s.month.clone() } }
+
+/// The first month with an entry, here or in PA.
+pub fn first_month(s: State) -> str {
+    let out: str = s.today[0..7].clone()
+    if !s.days.is_empty() && s.days[0] < out { out = s.days[0][0..7].clone() }
+    if !s.pa.marks.is_empty() && s.pa.marks[0].day < out { out = s.pa.marks[0].day[0..7].clone() }
+    out
+}
+
+/// A month as calendar cells in weeks that start on Monday. Cells before the 1st are empty.
+pub fn month_grid(month: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let day = match try std.time.parse_date("$month-01") { .Ok(d) => d, .Err(_) => return out }
+    let lead = day
+    while std.time.weekday(lead) != .Mon { lead = std.time.add_days(lead, -1); out.push("") }
+    while std.time.format_date(day).starts_with(month) { out.push(std.time.format_date(day)); day = std.time.add_days(day, 1) }
+    out
+}
+
+priv fn remove_asked(mut s: State, i: u64) {
+    let r = s.asks[i].clone()
+    s.todos.retain { t => t.id != r.id || t.id.is_empty() }
+    s.asks.retain { a => a.id != r.id }
+    s.pa.gone.push(move r)
+    s.waiting_changed = true
+    s.todos_changed = true
+    s.pa_changed = true
+    s.pa_want = "sync"
+}
+
+/// A yes or no to a card. One from the phone may start work only when that is switched on.
+/// A card that no longer waits does nothing, so the same choice can come twice.
+pub fn decide(mut s: State, card: str, yes: bool, place: Place) {
+    if s.starts.find({ j => j.id == card }) is .Some(j) {
+        if yes && place == .Phone && !s.settings.phone_starts { return }
+        if yes { s.launch.push(j.clone()) }
+        s.starts.retain { x => x.id != card }
+        s.waiting_changed = true
+        return
+    }
+    if s.asks.find_index({ r => card_id(r) == card }) is .Some(i) {
+        if yes { remove_asked(mut s, i); return }
+        s.asks.retain { r => card_id(r) != card }
+        s.waiting_changed = true
+    }
+}
+
+priv fn hush(mut s: State) {
+    s.to_say = .Some("")
+    if s.hearing == .Off { return }
+    s.hearing = .Off
+    s.order = "cancel"
+}
+
+/// Turns the microphone on, or sends what it has heard. The chat listens in its own text box.
+priv fn talk(mut s: State) {
+    if !free(s) && s.tab != 0 { return }
+    if (s.busy || s.ask) && talking_to(s) is .None { return }
+    // T3 Code's threads have no text box.
+    if s.tab != CHAT && !(s.tab == AGENTS && !(s.open is .Code)) { s.tab = 0 }
+    match s.hearing {
+        .Off => {
+            // She stops talking when they start.
+            s.to_say = .Some("")
+            s.hearing = .On
+            s.heard = ""
+            s.levels = []
+            s.error = ""
+            s.order = "start"
+        }
+        // Without a reading the microphone is not on yet, so there is nothing to send.
+        .On => if s.levels.is_empty() { hush(mut s) } else { s.hearing = .Ending; s.order = "stop" }
+        .Ending => {}
+    }
+}
+
+/// Takes in one line from the listening program.
+pub fn take_in(mut s: State, h: Heard) {
+    if h.kind == "error" { s.hearing = .Off; s.error = h.text.clone(); return }
+    if h.kind == "ready" { s.awake = true }
+    if s.hearing == .Off { return }
+    match h.kind {
+        "level" => {
+            s.levels.push(h.level)
+            if s.levels.len() > BARS { s.levels = s.levels.slice(1, s.levels.len()) }
+        }
+        "words" => s.heard = h.text.clone()
+        "done" => {
+            s.hearing = .Off
+            if h.text.trim().is_empty() { s.error = "I did not hear anything." } else { s.spoke = true; pass_on(mut s, h.text) }
+        }
+        _ => {}
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Draft(text) => s.draft = move text
+        .Send => {
+            if !free(s) { return }
+            let text = std.mem.take(mut s.draft)
+            s.spoke = false
+            pass_on(mut s, text)
+        }
+        .Say => { hush(mut s); say(mut s, INTERVIEW) }
+        .NewChat => { hush(mut s); s.tab = CHAT; s.here = ""; s.seek = ""; s.focus = true }
+        .Chat(id) => { hush(mut s); s.here = move id; s.sure_chat = ""; s.scroll = true; s.focus = true }
+        .Pin(id) => if chat_at(s, id) is .Some(i) { s.chats[i].pinned = !s.chats[i].pinned; s.chats_changed = true }
+        .Drop(id) => {
+            if s.sure_chat != id { s.sure_chat = move id; return }
+            if s.asking == id && (s.busy || s.ask) { s.stop = true }
+            if s.here == id { s.here = "" }
+            s.chats.retain { c => c.id != id }
+            s.chats_changed = true
+            s.sure_chat = ""
+            s.dropped.push(move id)
+        }
+        .Seek(text) => s.seek = move text
+        .Look => { hush(mut s); s.tab = CHAT; s.narrow = false; cmds.focus(seek_id()) }
+        .Rail => s.narrow = !s.narrow
+        .Theme(i) => s.theme = i
+        .Suggest(text) => { s.draft = move text; s.focus = true }
+        // An answer counts only once it is whole, so stopping changes nothing else.
+        .Stop => s.stop = s.busy || s.ask
+        .NewNote => { hush(mut s); put_out(mut s, Sheet { tab: NOTES }); s.focus = true }
+        .Note(file) => {
+            if s.notes.find({ n => n.title == file }) is .Some(n) {
+                let name = note_name(s, n)
+                put_out(mut s, Sheet { tab: NOTES, name: move file, title: name.clone(), was: move name, text: n.text.trim(), base: n.text.trim() })
+            }
+        }
+        .Write(day) => {
+            if day > s.today { return }
+            hush(mut s)
+            let text = match s.journal.find({ p => p.title == day }) { .Some(p) => p.text.trim(), .None => "" }
+            put_out(mut s, Sheet { tab: JOURNAL, name: move day, base: text.clone(), text: move text })
+            s.focus = true
+        }
+        .Title(text) => if s.sheet is .Some(x) { s.sheet = .Some(Sheet { title: move text, dirty: true, ..x.clone() }) }
+        .Body(text) => if s.sheet is .Some(x) { s.sheet = .Some(Sheet { text: move text, dirty: true, ..x.clone() }) }
+        .Close => put_away(mut s)
+        .Shred => if s.sheet is .Some(x) && x.tab == NOTES {
+            if !s.sure { s.sure = true; return }
+            let file = x.name.clone()
+            s.sheet = .None
+            s.sure = false
+            if pa_note_of(s, file) is .Some(i) {
+                let id = s.pa.notes[i].id.clone()
+                s.pa.gone.push(Removal { kind: "note", id: move id, title: file.clone() })
+                s.pa_changed = true
+                s.pa_want = "sync"
+            } else if !file.is_empty() { s.binned.push(file.clone()) }
+            s.notes.retain { n => n.title != file }
+        }
+        .Mood(mood) => if s.sheet is .Some(x) {
+            let day = x.name.clone()
+            let new: Option<str> = if mood_of(s, day) == mood { .None } else { .Some(move mood) }
+            s.pa.picks.retain { m => m.day != day }
+            s.pa.picks.push(PaMark { day: move day, mood: move new })
+            s.pa_changed = true
+            s.pa_want = "sync"
+        }
+        .Month(by) => {
+            let now = month_of(s)
+            let first = match try std.time.parse_date("$now-01") { .Ok(d) => d, .Err(_) => return }
+            let next: str = std.time.format_date(std.time.add_months(first, by))[0..7].clone()
+            if next < first_month(s) || next > s.today[0..7] { return }
+            if !s.months.contains(next) { s.months.push(next.clone()); if s.pa.on { s.pa_want = "sync" } }
+            s.month = move next
+            s.next_chores = 0
+        }
+        .Find(text) => s.find = move text
+        .Mark(i) => s.mark = .Some(i)
+        .Talk => talk(mut s)
+        .Hush => hush(mut s)
+        .Toggle(i) => {
+            if i < s.plan.len() {
+                s.plan[i].done = !s.plan[i].done
+                s.plan_changed = true
+            }
+        }
+        .Finish(i) => {
+            if i < s.todos.len() {
+                finish(mut s.todos[i], s.today, s.pa.on)
+                s.todos_changed = true
+                s.pa_want = "sync"
+            }
+        }
+        .Card(title) => { s.card = move title; s.sure = false }
+        .Move(column) => on_card(mut s) { mut cards, k, a => if a.columns.contains(column) { cards[k].column = column.clone() } }
+        .Discard => {
+            if s.card.is_empty() { return }
+            if !s.sure { s.sure = true; return }
+            on_card(mut s) { mut cards, k, _ => { let _ = cards.try_remove(k) } }
+            s.card = ""
+            s.sure = false
+        }
+        .Meet(name) => { hush(mut s); look_at(mut s, .One(move name)) }
+        .Hire => { hush(mut s); look_at(mut s, .New) }
+        .Code => { hush(mut s); look_at(mut s, .Code); s.look = true }
+        .Side(i) => { s.side = i; s.card = ""; s.sure = false; s.scroll = true }
+        .Go => {
+            if opened(s) is .Some(i) {
+                s.agents[i].asked = now(s)
+                s.agents_changed = true
+                s.next_chores = 0
+            }
+        }
+        .Add(i) => {
+            let all = starters()
+            if i < all.len() && agent_at(s, all[i].name) is .None {
+                let new = all[i].clone()
+                new.since = now(s)
+                new.seen = now(s)
+                let name = new.name.clone()
+                s.agents.push(move new)
+                s.agents_changed = true
+                look_at(mut s, .One(move name))
+            }
+        }
+        .Item(k) => {
+            if opened(s) is .Some(i) && k < s.agents[i].items.len() {
+                s.agents[i].items[k].done = !s.agents[i].items[k].done
+                s.agents_changed = true
+            }
+        }
+        .Every(every) => plan_runs(mut s) { mut a => a.every = every.clone() }
+        .Day(day) => plan_runs(mut s) { mut a => a.weekday = day.clone() }
+        .Shift(by) => plan_runs(mut s) { mut a => a.time = shift(a.time, by) }
+        // The planner stays, because the reminders and the home screen need it.
+        .Fire => {
+            if opened(s) is .Some(i) && s.agents[i].board != "plan" {
+                if !s.sure { s.sure = true; return }
+                let name = s.agents[i].name.clone()
+                s.gone.push(name.clone())
+                s.agents.retain { a => a.name != name }
+                s.agents_changed = true
+                look_at(mut s, .One(""))
+            }
+        }
+        .Show(i) => {
+            if i != 0 { hush(mut s) }
+            s.tab = i
+            s.scroll = i == CHAT
+            if i == AGENTS { s.look = true; look_at(mut s, s.open.clone()) }
+        }
+        .Open(url) => s.link = move url
+        .Copy(text) => { s.copied = text.clone(); s.copy = move text }
+        .Settings(i) => { hush(mut s); s.tab = SETTINGS; s.section = i; s.forget = .None; if !s.looked { s.look = true } }
+        .Forget(i) => {
+            if i >= s.memory.len() { return }
+            if s.forget != .Some(i) { s.forget = .Some(i); return }
+            let fact = s.memory[i].clone()
+            s.memory.retain { m => m != fact }
+            s.forget = .None
+            s.memory_changed = true
+        }
+        .Reveal => s.reveal = true
+        .Stay => if !s.app.is_empty() { s.staying = true }
+        .Speak => { s.settings.speak = !s.settings.speak; s.settings_changed = true; if !s.settings.speak { s.to_say = .Some("") } }
+        .Pair => s.pa_want = if s.pa.on && !s.pa_locked { "sync" } else { "in" }
+        .Unpair => s.pa_want = "out"
+        .Remove(i) => if i < s.asks.len() { remove_asked(mut s, i) }
+        .Keep(i) => if i < s.asks.len() { let card = card_id(s.asks[i]); decide(mut s, card, false, .Here) }
+        .Start(i) => if i < s.starts.len() { let card = s.starts[i].id.clone(); decide(mut s, card, true, .Here) }
+        .Skip(i) => if i < s.starts.len() { let card = s.starts[i].id.clone(); decide(mut s, card, false, .Here) }
+        .Phone => {
+            s.settings.phone = !s.settings.phone
+            // The stronger switch never stays on behind the back of the first.
+            if !s.settings.phone { s.settings.phone_starts = false }
+            s.settings_changed = true
+            if s.settings.phone && !s.pa.on { s.pa_want = "in" }
+        }
+        .PhoneStarts => { s.settings.phone_starts = !s.settings.phone_starts && s.settings.phone; s.settings_changed = true }
+        // A new program starts on its own default model.
+        .ChatWith(p) => { s.settings.chat = Brain { provider: p.clone() }; s.settings_changed = true }
+        .ChatModel(m) => { s.settings.chat.model = m.clone(); s.settings_changed = true }
+        .AgentsWith(p) => { s.settings.agents = Brain { provider: p.clone() }; s.settings_changed = true }
+        .AgentsModel(m) => { s.settings.agents.model = m.clone(); s.settings_changed = true }
+        .Retry => if !s.busy { s.error = ""; s.ask = true }
+        // Wakes the window loop, which looks in on the model and the microphone.
+        .Tick => s.beat = if s.busy { s.beat + 1 } else { 0 }
+    }
+}
+
+/// What a menu item does, by its number in `menu.m`.
+pub fn chosen(s: State, item: i32) -> Option<Msg> {
+    match item {
+        page if page >= 0 && page < 5 => .Some(.Show(page.to_u64()))
+        5 => .Some(.Settings(0))
+        6 => .Some(.Hire)
+        7 => .Some(.Talk)
+        8 => .Some(.Open(s.pa.at.clone()))
+        9 => .Some(.NewChat)
+        10 => .Some(.Look)
+        11 => .Some(.Rail)
+        12 => .Some(.NewNote)
+        _ => .None
+    }
+}
+
+/// This moment as text that sorts by time.
+pub fn now(s: State) -> str { "${s.today} ${s.clock}" }
+
+/// Ticks a to-do off or back on. A repeating one moves to its next day and stays open, unless it is
+/// `paired` with one in PA: there, ticking it off makes PA add the next one.
+// shortcut: a monthly to-do due on the 31st stays on the 28th after February, keep its first day if that matters.
+pub fn finish(mut t: Todo, today: str, paired: bool) {
+    if t.repeat.is_empty() || (paired && !t.id.is_empty()) {
+        t.done = !t.done
+        t.done_on = if t.done { today.clone() } else { "" }
+        return
+    }
+    let from = if t.due.is_empty() { today } else { t.due }
+    let day = match try std.time.parse_date(from) { .Ok(d) => d, .Err(_) => return }
+    loop {
+        day = match t.repeat {
+            "monthly" => std.time.add_months(day, 1)
+            "weekly" => std.time.add_days(day, 7)
+            _ => std.time.add_days(day, 1)
+        }
+        t.due = std.time.format_date(day)
+        if t.due > today { break }
+    }
+}
+
+/// Whether a to-do is still worth showing: open, or ticked off today.
+pub fn shown(t: Todo, today: str) -> bool { !t.done || t.done_on == today }
+
+/// Adds and removes remembered facts, one line each. True when something changed.
+pub fn revise(mut memory: Vec<str>, remember: Vec<str>, forget: Vec<str>) -> bool {
+    let changed = false
+    for old in forget {
+        let gone = one_line(old)
+        let before = memory.len()
+        memory.retain { m => m != gone }
+        if memory.len() != before { changed = true }
+    }
+    for fact in remember {
+        let line = one_line(fact)
+        if line.is_empty() || memory.contains(line) { continue }
+        memory.push(move line)
+        changed = true
+    }
+    changed
+}
+
+/// A fact as `memory.md` keeps it: one line, without a bullet.
+pub fn one_line(text: str) -> str {
+    let flat = text.replace("\r", " ").replace("\n", " ")
+    let t = flat.trim()
+    if t.starts_with("- ") { t[2..].trim() } else { t }
+}
+
+/// What comes next today: the earliest open plan item or to-do that still has its time ahead.
+pub fn coming(s: State) -> Option<Task> {
+    let best: Option<Task> = .None
+    let all = s.plan.clone()
+    for t in s.todos { if t.due == s.today { all.push(Task { time: t.time.clone(), task: t.title.clone(), done: t.done }) } }
+    for t in all {
+        if t.done || !is_time(t.time) || t.time < s.time { continue }
+        if best is .Some(b) && b.time <= t.time { continue }
+        best = .Some(t.clone())
+    }
+    best
+}
+
+priv fn minutes(t: str) -> u64 {
+    let h: Option<u64> = try std.text.parse_u64(t[0..2])
+    let m: Option<u64> = try std.text.parse_u64(t[3..5])
+    (h ?? 0) * 60 + (m ?? 0)
+}
+
+/// How far off a later time today is, both as HH:MM.
+pub fn away(now: str, then: str) -> str {
+    let left = minutes(then) - minutes(now)
+    let hours = left / 60
+    let rest = left % 60
+    if left == 0 { return "now" }
+    if hours == 0 { return if rest == 1 { "in 1 minute" } else { "in $rest minutes" } }
+    let long = if hours == 1 { "in 1 hour" } else { "in $hours hours" }
+    if rest == 0 { long } else { "$long $rest min" }
+}
+
+/// The greeting under the orb. It does not ask the model.
+pub fn greeting(s: State) -> str {
+    if s.busy || s.ask { return "Give me a moment." }
+    if !s.settings.met { return if s.chats.is_empty() { "Hi, I'm Lyla. Let's get to know each other. Press Space and say hello." } else { "Let's pick up where we left off getting to know each other." } }
+    let hello = if s.time < "05:00" { "Still up?" } else if s.time < "12:00" { "Morning." } else if s.time < "18:00" { "Afternoon." } else { "Evening." }
+    if coming(s) is .Some(t) { return "$hello Next is ${t.task}, at ${t.time}." }
+    if s.plan.is_empty() { "$hello What does today look like?" } else { "$hello Nothing else has a time today." }
+}
+
+/// "Monday 28 December" for 2026-12-28. Anything else comes back as it is.
+pub fn long_day(day: str) -> str {
+    match try std.time.parse_date(day) {
+        .Ok(d) => "${std.time.weekday_long(std.time.weekday(d))} ${d.day.to_u64()} ${std.time.month_long(d.month)}"
+        .Err(_) => day.clone()
+    }
+}

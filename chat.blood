@@ -1,0 +1,271 @@
+/// The chat, laid out like T3 Chat: the conversations on the left, the open one next to them, and the
+/// text box at the bottom edge. The colours are PA's own.
+namespace lyla
+
+priv const RAIL: f32 = 256.0
+/// The room T3 Chat gives a new conversation.
+priv const HELLO: f32 = 672.0
+priv const SHOWN: u64 = 60
+
+/// Each conversation keeps its own place, so it has its own name.
+pub fn thread_id(chat: str) -> ui.Id { ui.key("root").child("page").child("Chat").child("main").child("thread $chat") }
+pub fn seek_id() -> ui.Id { ui.key("root").child("page").child("Chat").child("rail").child("seek").child("field") }
+
+/// The room each page leaves for the large text box. Only one is on screen at a time.
+pub fn pen_ids() -> [ui.Id; 5] {
+    let page = ui.key("root").child("page")
+    [
+        page.child("Talk").child("compose").child("pen")
+        page.child("Chat").child("main").child("foot").child("compose").child("pen")
+        page.child("Agents").child("sides").child("open").child("compose").child("pen")
+        page.child("Notes").child("pen")
+        page.child("Journal").child("pen")
+    ]
+}
+
+/// What the large text box says while it is empty.
+pub fn pen_hint(s: State) -> str {
+    if s.sheet is .Some(x) && x.tab == s.tab { return if x.tab == NOTES { "Jot it down." } else if x.name == s.today { "What went well today?" } else { "What happened that day?" } }
+    if talking_to(s) is .Some(i) { return "Press Space to talk to ${s.agents[i].name}, or type here" }
+    if s.tab == AGENTS && s.open is .New { return "What should it do, and when?" }
+    if s.tab == AGENTS { return "Tell Lyla what to change about this agent" }
+    if s.tab == CHAT { "Type your message here..." } else { "Press Space to talk, or type here" }
+}
+
+priv fn chat_page(s: State, mut v: ui.View<Msg>) {
+    let room = v.width() - if s.narrow { 0.0 } else { RAIL }
+    let lane = std.f32.min(room - 48.0, LANE)
+    let panel = v.style(if s.narrow { ui.Style { bg: .Some(ink(CARD)) } } else { panel() })
+    let lines = lines_of(s, s.here)
+    v.row("Chat", ui.Box { h: .Fill }) { mut v =>
+        if !s.narrow { chats(s, mut v) }
+        v.col("main", ui.Box { w: .Fixed(room), h: .Fill, align: .Center, style: panel }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(46.0), align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: if s.narrow { 84.0 } else { 12.0 }, top: 0.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+                v.row("left", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    if s.narrow {
+                        round(mut v, "rail", "sidebar.left", "Show the conversations", true, .Rail)
+                        round(mut v, "look", "magnifyingglass", "Search your chats", true, .Look)
+                        round(mut v, "new", "plus", "New chat", !lines.is_empty(), .NewChat)
+                    }
+                }
+                v.row("right", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    round(mut v, "knows", "brain", "What Lyla knows about you", true, .Settings(MEMORY))
+                    round(mut v, "settings", "slider.horizontal.3", "Settings", true, .Settings(0))
+                }
+            }
+            if lines.is_empty() { hello(s, mut v, std.f32.min(lane, HELLO)) } else {
+                v.scroll("thread ${s.here}", ui.Box { h: .Fill }) { mut v =>
+                    v.col("center", ui.Box { align: .Center }) { mut v => v.col("lane", ui.Box { w: .Fixed(lane), pad: ui.Insets.xy(0.0, 16.0) }) { mut v => thread(s, mut v, lines, lane) } }
+                }
+            }
+            if !s.error.is_empty() { problem(s, mut v); v.spacer("after_error", .Fill, .Fixed(10.0)) }
+            let around = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 0.0 }, bg: .Some(ui.Color.from_rgb(PICKED, 0.5)), radii: .Some(ui.CornerRadii { tl: 20.0, tr: 20.0 }) })
+            v.col("foot", ui.Box { w: .Fixed(lane + 32.0), style: around }) { mut v => composer(s, mut v, lane + 16.0, true) }
+        }
+    }
+}
+
+/// The conversations, newest first, with New Chat and a search above them.
+priv fn chats(s: State, mut v: ui.View<Msg>) {
+    let name = v.style(serif(19.0))
+    let new = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.from_rgb(ORANGE, 0.18)), hover_bg: .Some(ui.Color.from_rgb(ORANGE, 0.3)), border_w: 1.0, border: .Some(ui.Color.from_rgb(ORANGE, 0.35)) })
+    let new_text = v.style(ui.Style { color: .Some(ink(TINT)), ..strong(14.0) })
+    let line = v.style(ui.Style { bg: edge(0.06) })
+    let head = v.style(ui.Style { color: .Some(ink(TINT)), ..strong(12.0) })
+    let muted = v.style(words(13.0, MUTED))
+    v.col("rail", ui.Box { w: .Fixed(RAIL), h: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        // The window's three buttons stand to the left of the name.
+        v.row("top", ui.Box { h: .Fixed(46.0), align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 82.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.text("name", "Lyla", name)
+            v.describe_heading()
+            round(mut v, "hide", "sidebar.left", "Hide the conversations", true, .Rail)
+        }
+        v.spacer("over_new", .Fill, .Fixed(8.0))
+        v.row("new", ui.Box { h: .Fixed(36.0), align: .Center, justify: .Center, style: new }) { mut v =>
+            v.on_click(.NewChat)
+            v.describe_click_label("New Chat")
+            v.text("text", "New Chat", new_text)
+        }
+        v.spacer("under_new", .Fill, .Fixed(10.0))
+        v.row("seek", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center }) { mut v =>
+            v.system_symbol("icon", "magnifyingglass", 18.0, 13.0, 1, .Color { color: ink(TEXT) })
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), ..words(14.0, if s.seek.is_empty() { MUTED } else { TEXT }) })
+            v.field("field", "Search your chats...", s.seek, ui.FieldSpec { h: .Fixed(30.0), style: st, follow_caret: true }) { move text => .Seek(move text) }
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            let all = grouped(s)
+            if all.is_empty() && !s.seek.trim().is_empty() { v.col("none", ui.Box { pad: ui.Insets.xy(2.0, 16.0) }) { mut v => v.text("text", "No chat has that in it.", muted) } }
+            for (heading, those) in all {
+                v.col(heading, ui.Box { pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.col("head", ui.Box { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v => v.text("text", heading, head); v.describe_heading() }
+                    for i in those { chat_row(s, mut v, s.chats[i]) }
+                }
+            }
+        }
+        dock(s, mut v, true)
+    }
+}
+
+/// One conversation. Pin and Delete show while the pointer is on it.
+priv fn chat_row(s: State, mut v: ui.View<Msg>, c: Chat) {
+    let on = s.here == c.id
+    let sure = s.sure_chat == c.id
+    let thinking = s.asking == c.id && (s.busy || s.ask)
+    let st = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 4.0, bottom: 0.0 }, radius: 8.0, bg: .Some(if on { ink(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(ink(RAISED)) })
+    let text = v.style(words(14.0, if on { TEXT } else { 0xd6d3cc }))
+    v.row("chat ${c.id}", ui.Box { h: .Fixed(36.0), gap: 2.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Chat(c.id.clone()))
+        v.describe_click_label(chat_name(c))
+        let near = v.hover_within(v.scope_id())
+        let taken = if sure { 94.0 } else if near { 60.0 } else if thinking { 14.0 } else { 0.0 }
+        v.text_box("name", fit(mut v, chat_name(c), words(14.0, TEXT).font, 206.0 - taken), .Fill, .Hug, text)
+        if thinking && !near && !sure { dot(mut v, "Lyla is answering") }
+        if sure {
+            let red = v.style(ui.Style { pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(ui.Color.from_rgb(RED, 0.2)), hover_bg: .Some(ui.Color.from_rgb(RED, 0.35)), color: .Some(ink(RED)), ..strong(12.5) })
+            v.button_styled("drop", "Delete?", red, .Drop(c.id.clone()))
+        } else if near {
+            tiny(mut v, "pin", if c.pinned { "pin.slash" } else { "pin" }, if c.pinned { "Unpin" } else { "Pin" }, .Pin(c.id.clone()))
+            tiny(mut v, "drop", "xmark", "Delete", .Drop(c.id.clone()))
+        }
+    }
+}
+
+/// A small icon that is a button, inside a row or over a text.
+priv fn tiny(mut v: ui.View<Msg>, key: str, icon: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(PICKED)) })
+    v.col(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        v.system_symbol("icon", icon, 16.0, 12.0, 1, .Color { color: ink(MUTED) })
+    }
+}
+
+/// A conversation that has not started: a question, four subjects, and things to ask about the picked one.
+priv fn hello(s: State, mut v: ui.View<Msg>, w: f32) {
+    let big = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_BOLD), color: .Some(ink(TEXT)) })
+    let ask = v.style(words(16.0, 0xd6d3cc))
+    let line = v.style(ui.Style { bg: edge(0.05) })
+    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(RAISED)) })
+    v.col("hello", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        v.spacer("above", .Fill, .Fixed(std.f32.max(v.height() * 0.17 - 40.0, 10.0)))
+        v.text("heading", "How can I help you?", big)
+        v.describe_heading()
+        v.spacer("over_themes", .Fill, .Fixed(24.0))
+        v.row("themes", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            for i in 0..THEMES.len() {
+                let on = s.theme == i
+                let st = v.style(ui.Style { pad: ui.Insets.xy(18.0, 0.0), corners: .Capsule, radius: 18.0, bg: .Some(if on { ui.Color.from_rgb(ORANGE, 0.22) } else { ink(RAISED) }), hover_bg: .Some(if on { ui.Color.from_rgb(ORANGE, 0.3) } else { ink(PICKED) }) })
+                let text = v.style(ui.Style { color: .Some(ink(if on { TINT } else { 0xd6d3cc })), ..strong(14.0) })
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(36.0), gap: 8.0, align: .Center, style: st }) { mut v =>
+                    v.on_click(.Theme(i))
+                    v.describe_switch(on)
+                    v.describe_click_label(THEMES[i].0)
+                    v.system_symbol("icon", THEMES[i].1, 17.0, 13.0, 1, .Color { color: ink(if on { TINT } else { 0xd6d3cc }) })
+                    v.text("text", THEMES[i].0, text)
+                }
+            }
+        }
+        v.spacer("under_themes", .Fill, .Fixed(24.0))
+        for i in 0..THEMES[s.theme].2.len() {
+            let text = THEMES[s.theme].2[i]
+            if i > 0 { v.col_at("line", i, ui.Box { pad: ui.Insets.xy(0.0, 4.0) }) { mut v => v.rect("rule", ui.Box { h: .Fixed(1.0), style: line }) } }
+            v.row_at("ask", i, ui.Box { h: .Fixed(40.0), align: .Center, style: row }) { mut v =>
+                v.on_click(.Suggest(text.clone()))
+                v.describe_click_label(text)
+                v.text("text", text, ask)
+            }
+        }
+    }
+}
+
+/// The newest messages, with a line where a new day starts.
+// shortcut: older messages stay in the conversation's file and do not show, page them in when someone looks for one.
+priv fn thread(s: State, mut v: ui.View<Msg>, lines: Vec<Line>, w: f32) {
+    let muted = v.style(words(12.0, MUTED))
+    let mine_now = s.here == s.asking
+    let from = if lines.len() > SHOWN { lines.len() - SHOWN } else { 0 }
+    for i in from..lines.len() {
+        let l = lines[i]
+        let newest = mine_now && i + 1 == lines.len()
+        v.col_ix(i, ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 16.0 } }) { mut v =>
+            if i == from || lines[i - 1].day != l.day {
+                v.col("day", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 16.0 } }) { mut v => v.text("text", if l.day == s.today { "Today" } else { long_day(l.day) }, muted) }
+            }
+            if l.who == "me" { mine(s, mut v, l, w) }
+            else {
+                v.col("reply", ui.Box { pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                    if newest && !s.deeds.is_empty() { deeds(s, mut v, w - 8.0) }
+                    markdown(mut v, l.text, w - 8.0, s.copied)
+                    if newest { removals(s, mut v, w - 8.0); starts(s, mut v, w - 8.0) }
+                    v.row("foot", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        copy_button(mut v, l.text, s.copied, "Copy message")
+                        v.text("time", l.time, muted)
+                    }
+                }
+            }
+        }
+    }
+    if mine_now && (s.busy || s.ask) {
+        let st = v.style(words(14.0, MUTED))
+        v.row("thinking", ui.Box { pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            v.text("text", "Thinking${".".repeat((s.beat / 4) % 4)}", st)
+            v.describe_live_polite()
+        }
+    }
+}
+
+/// The text box: the words on top, and under them the microphone and the send button. `flush` is for
+/// the chat, where it stands on the window's bottom edge.
+priv fn composer(s: State, mut v: ui.View<Msg>, w: f32, flush: bool) {
+    let live = s.hearing != .Off
+    let look = ui.Style { bg: .Some(ink(RAISED)), border_w: 1.0, border: edge(0.1), pad: ui.Insets { left: 14.0, top: 12.0, right: 12.0, bottom: 12.0 } }
+    let box_st = v.style(if flush { ui.Style { radii: .Some(ui.CornerRadii { tl: 12.0, tr: 12.0 }), ..look } } else { ui.Style { radius: 16.0, corners: .Squircle, ..look } })
+    let muted = v.style(words(12.5, MUTED))
+    let least = if flush { 48.0 } else { 26.0 }
+    v.col("compose", ui.Box { w: .Fixed(w), gap: 12.0, style: box_st }) { mut v =>
+        if live {
+            let line = words(16.0, if s.heard.is_empty() { MUTED } else { TEXT })
+            let all = wrap(mut v, if s.heard.is_empty() { quiet_line(s) } else { s.heard.clone() }, line.font, w - 28.0)
+            let from = if all.len() > 6 { all.len() - 6 } else { 0 }
+            v.col("heard", ui.Box { min_h: least }) { mut v => stacked(mut v, "words", all.slice(from, all.len()), line, w - 28.0, 5.0) }
+        } else { v.col("pen", ui.Box { h: .Fixed(std.f32.clamp(s.tall, least, 192.0)) }) { mut v => v.describe_image(pen_hint(s)) } }
+        v.row("actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if live && s.hearing == .On && !s.levels.is_empty() { wave(s, mut v) }
+                else if live { v.text("hint", hint(s), muted) }
+                else {
+                    pill(mut v, "mic", "mic", "Talk", free(s), .Talk)
+                    if s.chats.is_empty() && s.tab != AGENTS { pill(mut v, "interview", "person.wave.2", "Interview me", true, .Say) }
+                }
+            }
+            if live {
+                round(mut v, "cancel", "xmark", "Cancel", true, .Hush)
+                send_button(mut v, "arrow.up", "Send what I said", s.hearing == .On && !s.levels.is_empty(), .Talk)
+            } else if s.tab == CHAT && s.here == s.asking && (s.busy || s.ask) { send_button(mut v, "stop.fill", "Stop", true, .Stop) }
+            else { send_button(mut v, "arrow.up", "Send", free(s) && !s.draft.trim().is_empty(), .Send) }
+        }
+    }
+}
+
+/// An outlined button with a symbol, as T3 Chat has under its text box.
+priv fn pill(mut v: ui.View<Msg>, key: str, icon: str, label: str, ready: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), corners: .Capsule, radius: 16.0, opacity: if ready { 1.0 } else { 0.4 }, border_w: 1.0, border: edge(0.12), bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(PICKED)) })
+    let text = v.style(ui.Style { color: .Some(ink(0xd6d3cc)), ..strong(12.5) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), gap: 6.0, align: .Center, style: st }) { mut v =>
+        if ready { v.on_click(move msg) }
+        v.describe_click_label(label)
+        v.system_symbol("icon", icon, 16.0, 12.5, 1, .Color { color: ink(0xd6d3cc) })
+        v.text("text", label, text)
+    }
+}
+
+/// The square button at the end of the text box. It is dim until there is something to send.
+priv fn send_button(mut v: ui.View<Msg>, icon: str, label: str, ready: bool, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 9.0, opacity: if ready { 1.0 } else { 0.45 }, border_w: 1.0, border: .Some(ui.Color.from_rgb(ORANGE, 0.5)), bg: .Some(ui.Color.from_rgb(ORANGE, if ready { 0.75 } else { 0.25 })), hover_bg: .Some(ui.Color.from_rgb(ORANGE, if ready { 0.95 } else { 0.25 })) })
+    v.col("send", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        if ready { v.on_click(move msg) }
+        v.describe_click_label(label)
+        v.system_symbol("icon", icon, 20.0, 15.0, 1, .Color { color: ink(0xffffff) })
+    }
+}

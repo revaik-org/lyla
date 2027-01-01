@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="pa, resting">
+<defs><linearGradient id="g" x1=".15" y1=".1" x2=".85" y2="1"><stop offset="0" stop-color="#ff6b2c"/><stop offset=".5" stop-color="#ff8a5c"/><stop offset="1" stop-color="#f29bb8"/></linearGradient></defs>
+<style>
+.body{transform-origin:256px 434px}
+.eye{fill:#0a0a0c}
+g.eye{transform-box:fill-box;transform-origin:center}
+.arc{fill:none;stroke:#0a0a0c;stroke-width:17;stroke-linecap:round}
+.body{animation:float 3.2s ease-in-out infinite alternate}.eye{animation:blink 4.2s infinite}
+@keyframes float{to{transform:translateY(-10px)}}
+@keyframes blink{0%,92%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<g class="body"><path d="M193.6 121A72 72 0 0 1 318.4 121L436.7 326A72 72 0 0 1 374.3 434L137.7 434A72 72 0 0 1 75.3 326Z" fill="url(#g)"/><g class="eyes"><g class="eye"><ellipse cx="196" cy="298" rx="25" ry="33"/><circle cx="203.5" cy="285.5" r="7.5" fill="#fff"/></g><g class="eye"><ellipse cx="316" cy="298" rx="25" ry="33"/><circle cx="323.5" cy="285.5" r="7.5" fill="#fff"/></g></g></g>
+</svg>

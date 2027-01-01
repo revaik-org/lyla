@@ -1,0 +1,222 @@
+/// What Lyla does on her own: reminders, and running her agents when they are asked or due. The
+/// window does it while it is open, and `PA --background` does it the rest of the time. A lock
+/// lets only one of them. It reads the window's files and writes only `alerted`, `runs.json`,
+/// `news/` and `done/`.
+namespace lyla
+
+priv const RETRY_NS: u64 = 900_000_000_000
+priv const MORNING: str = "09:00"
+
+/// How many agents may work at the same time.
+priv const HANDS: u64 = 3
+
+/// An agent at work.
+pub struct Shift { agent: Agent, asked: bool, started: str, thought: Thought }
+
+pub struct Chores {
+    dir: str
+    lock: Option<std.sys.Fs.Lock>
+    going: Vec<Shift>
+    /// After a failed run, scheduled ones wait until this monotonic time.
+    hold: u64
+}
+
+pub fn Chores.new(dir: str) -> Chores { Chores { dir: dir.clone(), lock: .None, going: Vec.new_linear<Shift>(), hold: 0 } }
+
+pub fn Chores.stop(move c: Chores) needs { std.sys.Fs, std.sys.Process } {
+    let Chores { lock, going, .. } = move c
+    drop_shifts(move going)
+    drop_lock(move lock)
+}
+
+priv fn drop_lock(move lock: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move lock { .Some(l) => std.sys.Fs.Lock.release(move l), .None => {} }
+}
+
+priv fn drop_shifts(move going: Vec<Shift>) needs { std.sys.Process } {
+    Vec.drain_with(move going) { move w => let Shift { thought, .. } = move w; drop_thought(.Some(move thought)) }
+}
+
+/// This moment as `YYYY-MM-DD HH:MM:SS`, which sorts by time.
+priv fn stamp() -> str needs { std.sys.Clock } fails { std.sys.IoError } {
+    let t = std.time.local(std.sys.Clock.wall())?
+    "${std.time.format_date(t.date)} ${std.time.format_time(t.time)[0..8]}"
+}
+
+/// Does what is due and gives back what went wrong, or an empty string.
+pub fn tend(mut c: Chores) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
+    try {
+        if c.lock is .None {
+            let lock = std.sys.Fs.try_lock_path(std.path.join(c.dir, "chores.lock"))?
+            drop_lock(std.mem.replace(mut c.lock, move lock))
+            if c.lock is .None { return "" }
+            // Whoever had the lock before has stopped, and its agents with it.
+            let runs = load_runs(c.dir)?
+            if runs.any({ r => !r.going.is_empty() }) {
+                for i in 0..runs.len() { runs[i].going = "" }
+                write_whole(runs_path(c.dir), std.json.encode_pretty(runs))?
+            }
+        }
+        let now = stamp()?
+        remind(c.dir, now)?
+        run_agents(mut c, now)?
+        ""
+    } catch {
+        std.sys.IoError { path, kind } => "$path: ${kind.message()}"
+        std.Malformed { .. } => "One of the files in ${c.dir} is not readable text."
+        std.json.Bad { .. } => "One of the lists in ${c.dir} is not valid JSON."
+        ui.desktop.Error.Failed { message } => "I could not show a notification: $message"
+        ui.desktop.Error.InvalidInput { message } => "I could not show a notification: $message"
+        ui.desktop.Error.InvalidUrl { message } => "I could not show a notification: $message"
+        ui.desktop.Error.Unsupported => "This system does not show notifications."
+    }
+}
+
+/// What came up after `from`, up to and including `to`.
+pub fn due(plan: Vec<Task>, todos: Vec<Todo>, today: str, from: str, to: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in plan {
+        let at = "$today ${t.time}"
+        if !t.done && is_time(t.time) && at > from && at <= to { out.push(t.task.clone()) }
+    }
+    for t in todos {
+        let at = "${t.due} ${if t.time.is_empty() { MORNING } else { t.time }}"
+        if !t.done && t.remind && !t.due.is_empty() && at > from && at <= to && !out.contains(t.title) { out.push(t.title.clone()) }
+    }
+    out
+}
+
+pub fn remind(dir: str, now: str) needs { std.sys.Fs, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
+    let path = std.path.join(dir, "alerted")
+    let from = read_or(path, now)?.trim()
+    let today = now[0..10]
+    let todos = load_todos(dir)?
+    let pa = load_pa(dir)?
+    // PA sends its own reminders for the to-dos it knows.
+    if pa.on { todos.retain { t => !pa.todos.any({ b => b.id == t.id && b.due == t.due && b.time == t.time }) } }
+    let items = due(load_plan(dir, today)?, todos, today, from, now)
+    if items.len() == 1 { alert(dir, "Reminder", items[0])? }
+    if items.len() > 1 { alert(dir, "${items.len()} reminders", std.text.join(items, "\n"))? }
+    write_whole(path, now)?
+}
+
+pub fn tell(title: str, body: str) needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone() })?
+}
+
+/// A notification here, and in the owner's Telegram when the phone link is on. PA sends that one.
+pub fn alert(dir: str, title: str, body: str) needs { std.sys.Fs, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
+    if load_settings(dir)?.phone {
+        let lock = std.sys.Fs.lock_path(outbox_path(dir))?
+        let wrote = try append(outbox_path(dir), "${std.json.encode(Alert { title: title.clone(), text: body.clone() })}\n")
+        std.sys.Fs.Lock.release(move lock)
+        if wrote is .Err(e) { fail e }
+    }
+    tell(title, body)?
+}
+
+pub fn schedule(t: Agent) -> str {
+    match t.every {
+        "daily" => "Every day at ${t.time}"
+        "weekly" => "Every ${t.weekday} at ${t.time}"
+        _ => "Only when asked"
+    }
+}
+
+/// The last time the schedule came round, or an empty string.
+pub fn last_slot(t: Agent, now: str) -> str {
+    if t.every != "daily" && t.every != "weekly" { return "" }
+    let day = match try std.time.parse_date(now[0..10]) { .Ok(d) => d, .Err(_) => return "" }
+    for back in 0..=7 {
+        let d = std.time.add_days(day, 0 - back.to_i64())
+        if t.every == "weekly" && std.time.weekday_long(std.time.weekday(d)) != t.weekday { continue }
+        let slot = "${std.time.format_date(d)} ${t.time}"
+        if slot <= now { return slot }
+    }
+    ""
+}
+
+pub fn run_of(runs: Vec<Run>, name: str) -> Run {
+    for r in runs { if r.name == name { return r.clone() } }
+    Run { name: name.clone() }
+}
+
+/// Whether to run an agent now. `held` keeps the schedule waiting after a failure, but not the owner.
+pub fn wanted(t: Agent, r: Run, now: str, held: bool) -> bool {
+    if t.asked > r.at && (t.asked > r.tried || !held) { return true }
+    let slot = last_slot(t, now)
+    !held && slot > t.since && slot > r.at
+}
+
+/// Which agent to run now. The longest untried goes first, so one that keeps failing does not hold up the rest.
+pub fn next_agent(agents: Vec<Agent>, runs: Vec<Run>, now: str, held: bool) -> Option<Agent> {
+    let next: Option<Agent> = .None
+    for t in agents {
+        if !wanted(t, run_of(runs, t.name), now, held) { continue }
+        if next is .Some(n) && run_of(runs, n.name).tried <= run_of(runs, t.name).tried { continue }
+        next = .Some(t.clone())
+    }
+    next
+}
+
+priv fn run_agents(mut c: Chores, now: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
+    let agents = load_agents(c.dir)?
+    let before = std.mem.replace(mut c.going, Vec.new_linear<Shift>())
+    let ended: Vec<(Agent, bool, str, Result<Outcome, str>)> = []
+    Vec.drain_with(move before) { move w =>
+        let Shift { agent, asked, started, thought } = move w
+        match check(move thought) {
+            .Thinking { thought } => c.going.push_linear(Shift { agent: move agent, asked, started: move started, thought: move thought })
+            .Done { out, err } => {
+                let got = read_outcome(agent, out, err)
+                if got is .Err(_) { c.hold = std.sys.Clock.now() + RETRY_NS }
+                ended.push((move agent, asked, move started, move got))
+            }
+        }
+    }
+    for e in ended {
+        // One that was deleted, or made anew with other access, must not hear from its old self.
+        if !agents.any({ a => a.name == e.0.name && a.source == e.0.source }) { continue }
+        file_outcome(c.dir, e.0.name, e.2, e.3, e.1)?
+    }
+    let held = std.sys.Clock.now() < c.hold
+    while c.going.len() < HANDS {
+        let runs = load_runs(c.dir)?
+        let idle = agents.clone()
+        idle.retain { a => !c.going.any({ w => w.agent.name == a.name }) }
+        let a = match next_agent(idle, runs, now, held) { .Some(a) => a, .None => return }
+        let r = run_of(runs, a.name)
+        let asked = a.asked > r.at
+        r.going = now.clone()
+        put_run(c.dir, move r)?
+        c.going.push_linear(Shift { agent: a.clone(), asked, started: now.clone(), thought: run_agent(c.dir, a, now)? })
+    }
+}
+
+priv fn put_run(dir: str, move r: Run) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let runs = load_runs(dir)?
+    runs.retain { old => old.name != r.name }
+    runs.push(move r)
+    write_whole(runs_path(dir), std.json.encode_pretty(runs))?
+}
+
+/// Keeps what an agent did, or why it did nothing. `asked` is for a run the owner started.
+pub fn file_outcome(dir: str, name: str, started: str, got: Result<Outcome, str>, asked: bool) needs { std.sys.Fs, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
+    let r = run_of(load_runs(dir)?, name)
+    r.tried = started.clone()
+    r.going = ""
+    match got {
+        .Ok(o) => {
+            std.sys.Fs.make_dir_all(news_dir(dir, name))?
+            write_whole(talk_file(dir, name, started, false), "${o.report}\n")?
+            // The Lyla that holds the conversation takes the rest from here.
+            std.sys.Fs.make_dir_all(done_path(dir))?
+            write_whole(std.path.join(done_path(dir), "${started.replace(":", ".")} ${file_name(name)}.json"), std.json.encode(Outcome { agent: name.clone(), ..o.clone() }))?
+            r.at = started.clone()
+            r.error = ""
+        }
+        .Err(why) => r.error = why.clone()
+    }
+    put_run(dir, move r)?
+    if got is .Ok(o) && (asked || o.news) { alert(dir, name, first_line(o.report))? }
+}
