@@ -573,7 +573,7 @@ test "to-dos, notes and agents are filed, and nothing written is lost" {
 
 priv fn linked(id: str, title: str) -> Todo { Todo { id: id.clone(), title: title.clone(), due: "2026-12-29", remind: true } }
 
-test "to-dos changed here and in PA come together, and nothing doubles" {
+test "to-dos changed here and on the server come together, and nothing doubles" {
     let base: Vec<Todo> = [linked("a", "Call"), linked("b", "Pay"), linked("c", "Gone there"), linked("d", "Gone there, changed here"), linked("e", "Drop")]
     let here: Vec<Todo> = [
         Todo { time: "17:00", ..linked("a", "Call") }, Todo { done: true, done_on: "2026-12-28", ..linked("b", "Pay") }
@@ -611,7 +611,7 @@ test "notes keep the newer side, and a clash loses nothing" {
     let names: Vec<str> = []
     for n in known { names.push(n.file.clone()) }
     assert names == ["Same", "Here", "There", "Both", "Emptied", "New  name", "Ideas 2", "Untitled", "Untitled 2", "Twin"]
-    // The place goes back with the text, or PA would drop it.
+    // The place goes back with the text, or the server would drop it.
     assert m.ops == [Op.PutNote(PaNote { body: "2", file: "Here", ..there[1].clone() }), Op.PutNote(pa_note("", "Only here", "x", "Only here")), Op.PutNote(pa_note("", "ideas", "mine", "ideas"))]
     assert m.shelve == ["Both", "Name", "Deleted"] && m.lost == ["Both"]
     let wrote: Vec<str> = []
@@ -635,7 +635,7 @@ test "a journal day keeps what was added on both sides" {
     assert day_of("a", "a", "a") == ("", "") && day_of("a", "a", "a b") == ("a b", "") && day_of("a", "a\n\nb", "a") == ("", "a\n\nb")
     assert day_of("a", "a\n\nb", "a\n\nc") == ("a\n\nc\n\nb", "a\n\nc\n\nb")
     assert day_of("", "mine", "theirs") == ("theirs\n\nmine", "theirs\n\nmine")
-    // Shortened in PA, added to here.
+    // Shortened on the server, added to here.
     assert day_of("a b", "a b\n\nc", "a") == ("a\n\nc", "a\n\nc")
     // The text went out, and Lyla stopped before she knew.
     assert day_of("a", "a\n\nb", "a\n\nb") == ("", "") && day_of("a", "a\n\nb\n\nc", "a\n\nb") == ("", "a\n\nb\n\nc")
@@ -644,7 +644,7 @@ test "a journal day keeps what was added on both sides" {
     assert alone.ops == [Op.PutDay(PaDay { day: "2026-12-28", body: "new" })]
 }
 
-test "deleting from PA waits for a yes" {
+test "deleting from the server waits for a yes" {
     provide { std.sys.MemFs } {
         let s = load("/l", "2026-12-28")?
         s.pa = Pa { on: true, todos: [linked("a", "Call")], notes: [pa_note("n", "A/B", "x", "A B")] }
@@ -662,19 +662,19 @@ test "deleting from PA waits for a yes" {
         save(mut s)?
         assert s.asks.is_empty() && s.todos.len() == 1 && load_pa("/l")?.gone == [Removal { kind: "note", id: "n", title: "A B" }]
         assert !std.sys.Fs.exists("/l/notes/A B.md")? && std.sys.Fs.list("/l/notes/old")?.len() == 1
-        // A repeating one in PA is ticked off, and PA adds the next.
+        // A repeating one on the server is ticked off, and the server adds the next.
         s.todos[0].repeat = "daily"
         press(mut s, .Finish(0))
         assert s.todos[0].done && s.todos[0].due == "2026-12-29"
     }
 }
 
-test "PA reminds about the to-dos it knows, Lyla about the rest" {
+test "The server reminds about the to-dos it knows, Lyla about the rest" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let s = load("/l", "2026-12-29")?
-        s.pa = Pa { on: true, todos: [linked("a", "In PA"), linked("b", "Moved here")] }
+        s.pa = Pa { on: true, todos: [linked("a", "On the server"), linked("b", "Moved here")] }
         s.pa_changed = true
-        s.todos = [linked("a", "In PA"), Todo { time: "09:30", ..linked("b", "Moved here") }]
+        s.todos = [linked("a", "On the server"), Todo { time: "09:30", ..linked("b", "Moved here") }]
         s.todos_changed = true
         save(mut s)?
         remind("/l", "2026-12-29 08:00:00")?
@@ -684,7 +684,7 @@ test "PA reminds about the to-dos it knows, Lyla about the rest" {
     }
 }
 
-test "what curl prints is split into PA's answers" {
+test "what curl prints is split into the server's answers" {
     let got = replies("[{\"title\":\"lyla 1\"}]\nlyla 200 \nSign in first.\nlyla 401\n\nlyla 000 \n")
     assert got == [Reply { code: 200, body: "[{\"title\":\"lyla 1\"}]", token: "" }, Reply { code: 401, body: "Sign in first.", token: "" }, Reply { code: 0, body: "", token: "" }]
     assert replies("{}\nlyla 200 abc.def\n")[0].token == "abc.def" && replies("").is_empty()

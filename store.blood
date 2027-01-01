@@ -21,7 +21,7 @@ pub fn runs_path(dir: str) -> str { std.path.join(dir, "runs.json") }
 pub fn note_path(dir: str, title: str) -> str { std.path.join(dir, "notes/${file_name(title)}.md") }
 pub fn settings_path(dir: str) -> str { std.path.join(dir, "settings.json") }
 pub fn waiting_path(dir: str) -> str { std.path.join(dir, "waiting.json") }
-pub fn pa_path(dir: str) -> str { std.path.join(dir, "pa.json") }
+pub fn pa_path(dir: str) -> str { std.path.join(dir, "server.json") }
 pub fn news_dir(dir: str, topic: str) -> str { std.path.join(dir, "news/${file_name(topic)}") }
 
 /// A title as a file name that cannot leave its folder.
@@ -148,7 +148,7 @@ pub fn refresh(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError, std.M
     let notes: Vec<Note> = []
     for name in names(std.path.join(s.dir, "notes"))? {
         let file: str = name[0..name.len() - 3].clone()
-        // PA knows when a note was really changed. The file only knows when it got here.
+        // The server knows when a note was really changed. The file only knows when it got here.
         let at = match pa_note_of(s, file) { .Some(i) => s.pa.notes[i].updatedAt.clone(), .None => "" }
         if at.is_empty() { at = std.time.format_rfc3339(std.sys.Fs.stat(std.path.join(s.dir, "notes/$name"))?.modified) }
         notes.push(Note { title: move file, text: std.sys.Fs.read_text(std.path.join(s.dir, "notes/$name"))?, at: move at })
@@ -182,7 +182,7 @@ priv fn follow(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError, std.M
     if x.dirty || x.name.is_empty() { return }
     let path = sheet_path(s.dir, x)
     if !std.sys.Fs.exists(path)? {
-        // A note that was deleted or renamed in PA. A day without a file is only one without words.
+        // A note that was deleted or renamed on the server. A day without a file is only one without words.
         if x.tab == NOTES { s.sheet = .None }
         return
     }
@@ -212,7 +212,7 @@ pub fn write_sheets(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError, 
 }
 
 /// Writes one sheet, and gives it back as it is now on disk.
-// shortcut: a text that is emptied comes back from PA with the next sync, because an empty file means "nothing here" there. Send the empty text once someone needs that.
+// shortcut: a text that is emptied comes back from the server with the next sync, because an empty file means "nothing here" there. Send the empty text once someone needs that.
 priv fn write_sheet(mut s: State, was: Sheet, done: bool) -> Sheet needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let x = was.clone()
     let text = x.text.trim()
@@ -422,7 +422,7 @@ pub fn save(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
         s.waiting_changed = false
     }
     if s.pa_changed {
-        // A removed note leaves the folder now, and PA with the next sync.
+        // A removed note leaves the folder now, and the server with the next sync.
         for g in s.pa.gone {
             let old = s.pa.notes.find({ n => n.id == g.id })
             if old is .Some(n) { shelve(s, n.file)? }
@@ -581,7 +581,7 @@ pub fn job_title(s: State, j: Job) -> str {
     "Send this to \"$title\" in T3 Code?"
 }
 
-/// The removals in an answer that would also delete something in PA. Those wait for a yes.
+/// The removals in an answer that would also delete something on the server. Those wait for a yes.
 priv fn asks_of(s: State, a: Answer) -> Vec<Removal> {
     let out: Vec<Removal> = []
     if !s.pa.on { return out }
@@ -631,7 +631,7 @@ pub fn accept(mut s: State, a: Answer) needs { std.sys.Fs } fails { std.sys.IoEr
     if revise(mut s.memory, a.remember, a.forget) { s.memory_changed = true; s.forget = .None }
     if a.met && !s.settings.met { s.settings.met = true; s.settings_changed = true }
     let entry = a.journal.trim()
-    // An entry in PA is one text per day, without times.
+    // An entry on the server is one text per day, without times.
     if !entry.is_empty() { append(journal_path(s.dir, s.today), if s.pa.on { "$entry\n\n" } else { "## ${s.time}\n\n$entry\n\n" })? }
     take_plan(mut s, a)?
     for title in a.drop_notes { if !s.asks.any({ r => r.kind == "note" && r.title == file_name(title) }) { shelve(s, title)? } }

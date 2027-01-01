@@ -1,4 +1,4 @@
-# Setting up PA
+# Setting up Lyla
 
 This file is for a coding agent (T3 Code, Claude Code, Codex) that was pointed at this repository and asked to set it up. It covers macOS only. Linux is not supported yet, and Windows is planned (see "Windows and Linux" in `docs/open-source-plan.md`).
 

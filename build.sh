@@ -1,6 +1,6 @@
 #!/bin/sh
 # ./build.sh         builds build/Lyla.app for this Mac, with the Claude account of this shell
-# ./build.sh share   builds build/share/PA.zip for someone else, with no sign-in or data of yours in it
+# ./build.sh share   builds build/share/Lyla.zip for someone else, with no sign-in or data of yours in it
 # Apps opened from Finder do not see your shell's settings, so a start script inside the app sets
 # them. LSEnvironment in Info.plist is meant for this, but macOS does not always apply it.
 set -eu
@@ -59,8 +59,8 @@ id=$(security find-identity -v -p codesigning | awk '/Apple Development/ { print
 codesign --force --timestamp=none --sign "${id:--}" "$app/Contents/MacOS/ears"
 codesign --force --deep --timestamp=none --sign "${id:--}" "$app"
 if [ "${1:-}" = share ]; then
-    ditto -c -k --keepParent "$app" build/share/PA.zip
-    echo "Built $PWD/build/share/PA.zip"
+    ditto -c -k --keepParent "$app" build/share/Lyla.zip
+    echo "Built $PWD/build/share/Lyla.zip"
     [ -z "$id" ] || echo "Its signature shows your Apple ID email to whoever gets it."
     exit
 fi

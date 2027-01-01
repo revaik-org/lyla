@@ -9,7 +9,7 @@ Lyla works as a Mac assistant, but every new ability has meant new code in the a
 What works:
 
 - Chat and voice input. Parakeet turns speech into text on the Mac, and Claude answers through `claude -p` on the owner's subscription.
-- Memory, to-dos, notes, journal and a daily planner, synced with PA's web and phone apps.
+- Memory, to-dos, notes, journal and a daily planner, synced with the Lyla server, website and phone app.
 - Agents with one job, one source (web, Google, or what Lyla keeps) and a schedule.
 - Work handed to coding agents in T3 Code, after a yes.
 
@@ -203,7 +203,7 @@ A one-day build of today's Lyla on a Windows machine answers these and gives the
 
 ## Sync, web, mobile, self-hosting
 
-The PA repository already has `web`, `mobile` and `apps`, and Lyla's settings already accept the address of a PA server of one's own, so self-hosting is mostly packaging and documentation.
+The server repository already has `web`, `mobile` and `apps`, and Lyla's settings already accept the address of a Lyla server of one's own, so self-hosting is mostly packaging and documentation.
 
 - **One monorepo** with `mac/`, `web/`, `mobile/`, `sync/`, `modules/` and `docs/`.
 - **Sync server** that people run on their own machine or cloud, with its database chosen in configuration.

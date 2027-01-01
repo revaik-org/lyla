@@ -133,7 +133,7 @@ actor Ears {
             return
         }
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            throw Problem("I cannot hear you. Allow PA in System Settings, under Privacy & Security, Microphone.")
+            throw Problem("I cannot hear you. Allow Lyla in System Settings, under Privacy & Security, Microphone.")
         }
         let engine = AVAudioEngine()
         let format = engine.inputNode.outputFormat(forBus: 0)

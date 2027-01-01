@@ -32,7 +32,7 @@ The list on the left has every conversation, by day. The search looks in their n
 
 ## Notes and journal
 
-Both pages look like PA's phone app. Open a note or a day, and write. The app saves every second. The buttons over the text put Markdown marks around the words you picked. The calendar in the journal shows each written day in the colour of its mood, and a click opens that day. Moods, places and photos are kept in PA, so a mood you pick shows there after the next sync. Places show here but change only in PA, and photos only show in PA.
+Both pages look like the Lyla phone app. Open a note or a day, and write. The app saves every second. The buttons over the text put Markdown marks around the words you picked. The calendar in the journal shows each written day in the colour of its mood, and a click opens that day. Moods, places and photos are kept on the server, so a mood you pick shows there after the next sync. Places show here but change only on the server, and photos only show on the server.
 
 ## Models
 
@@ -73,14 +73,14 @@ She finds the projects in `~/.t3/projects` by herself. For one somewhere else, s
 
 ## On your phone
 
-Turn on "Answer my phone" in Settings, under Account and phone, with your PA account connected. Then the Lyla screen in PA's phone app and website, or `/l` and your message in PA's Telegram bot, talks to her here on this Mac. PA passes the messages on, so it works from any network, and this Mac accepts no connections. When the Mac sleeps, she answers once it wakes. Notifications also reach your Telegram, if PA is connected to it.
+Turn on "Answer my phone" in Settings, under Account and phone, with your Lyla account connected. Then the Lyla screen in the Lyla phone app and website, or `/l` and your message in the server's Telegram bot, talks to her here on this Mac. The server passes the messages on, so it works from any network, and this Mac accepts no connections. When the Mac sleeps, she answers once it wakes. Notifications also reach your Telegram, if the server is connected to it.
 
-- PA keeps those messages, her newest reports and the titles of your T3 threads. It deletes messages after 30 days, and everything at once with "Disconnect Lyla" in PA's settings.
-- What she asks before deleting something in PA can be answered on the phone. Starting work in T3 Code can too, once you turn on "Let my phone start T3 work". Whoever is signed in to your PA could then run agents on this Mac, so it is off by default.
+- The server keeps those messages, her newest reports and the titles of your T3 threads. It deletes messages after 30 days, and everything at once with "Disconnect Lyla" in the server's settings.
+- What she asks before deleting something on the server can be answered on the phone. Starting work in T3 Code can too, once you turn on "Let my phone start T3 work". Whoever is signed in to your server could then run agents on this Mac, so it is off by default.
 
 ## When she is closed
 
-Everything runs while her window is open. What came due while she was closed arrives when you open her again. To keep reminders, agents, PA, the phone and T3 Code going with the window closed, from login on, turn on "Keep working when the window is closed" in Settings. From a terminal:
+Everything runs while her window is open. What came due while she was closed arrives when you open her again. To keep reminders, agents, sync, the phone and T3 Code going with the window closed, from login on, turn on "Keep working when the window is closed" in Settings. From a terminal:
 
 ```sh
 ./background.sh on
@@ -97,22 +97,22 @@ To ask one question from the terminal, use `blood run lyla.ask.main -- "What sho
 ./build.sh share
 ```
 
-This makes `build/share/PA.zip`, with none of your sign-ins or data in it. The app is signed with your free Apple certificate, because macOS shows reminders only from a signed app. Anyone who has the zip can read the Apple ID email in that signature. The other person needs a Mac with Apple silicon and macOS 15 or later, and [Claude Code](https://claude.com/claude-code) signed in with their own account, which pays for what she thinks. They unpack it, move PA to Applications and open her. Apple has not checked the app, because that takes a paid developer account. So macOS refuses the first time, and they have to press Open Anyway in System Settings, under Privacy & Security.
+This makes `build/share/Lyla.zip`, with none of your sign-ins or data in it. The app is signed with your free Apple certificate, because macOS shows reminders only from a signed app. Anyone who has the zip can read the Apple ID email in that signature. The other person needs a Mac with Apple silicon and macOS 15 or later, and [Claude Code](https://claude.com/claude-code) signed in with their own account, which pays for what she thinks. They unpack it, move the server to Applications and open her. Apple has not checked the app, because that takes a paid developer account. So macOS refuses the first time, and they have to press Open Anyway in System Settings, under Privacy & Security.
 
-Everything of theirs lives in their own `~/Lyla`. A PA account and T3 Code are optional. For an account, they need an invitation from the owner of that PA (Settings, Invitations), or they host their own and put its address in `~/Lyla/settings.json`, as `"pa": "https://..."`.
+Everything of theirs lives in their own `~/Lyla`. A Lyla account and T3 Code are optional. For an account, they need an invitation from the owner of that server (Settings, Invitations), or they host their own and put its address in `~/Lyla/settings.json`, as `"server": "https://..."`.
 
-## The same to-dos, notes and journal as your PA account
+## The same to-dos, notes and journal as your Lyla account
 
-Press "Connect your PA account" in Planner, or on the Notes or Journal page, and sign in with your [PA](https://pa.aswnss.com) account. From then on both hold the same to-dos, notes and journal. Lyla looks every two minutes while her window is open, and right after a change of hers. Offline she works on her own copy and catches up later. Plans, videos, agents, the conversations and what she remembers stay on this Mac, unless you turn on the phone link.
+Press "Connect your Lyla account" in Planner, or on the Notes or Journal page, and sign in with your Lyla account. Put the address of your Lyla server in `~/Lyla/settings.json` first, as `"server": "https://..."`. There is no default server. From then on both hold the same to-dos, notes and journal. Lyla looks every two minutes while her window is open, and right after a change of hers. Offline she works on her own copy and catches up later. Plans, videos, agents, the conversations and what she remembers stay on this Mac, unless you turn on the phone link.
 
-- Changes made in both places to one to-do are joined, and so is text added to one journal day. When a note, or the same part of a day, was changed in both, PA's version stays and yours moves to `notes/old` or `journal/old`.
-- When she wants to delete something that is in PA, she asks, and only your click deletes it.
-- PA sends the reminders for its to-dos, so allow them in the PA app. Lyla reminds you about the plan, and about to-dos PA does not have yet.
+- Changes made in both places to one to-do are joined, and so is text added to one journal day. When a note, or the same part of a day, was changed in both, the server's version stays and yours moves to `notes/old` or `journal/old`.
+- When she wants to delete something that is on the server, she asks, and only your click deletes it.
+- The server sends the reminders for its to-dos, so allow them in the Lyla phone app. Lyla reminds you about the plan, and about to-dos the server does not have yet.
 - The journal is kept the same for this month, the last one, and every month you open.
-- A note or day you empty here comes back from PA. Delete the note instead.
-- Your password goes only to PA. The sign-in is in the macOS Keychain. Disconnect, in Settings under Account and phone, ends it, and your files stay.
+- A note or day you empty here comes back from the server. Delete the note instead.
+- Your password goes only to the server. The sign-in is in the macOS Keychain. Disconnect, in Settings under Account and phone, ends it, and your files stay.
 
-For a test, `LYLA_PA=http://localhost:3210` points her at a local PA. Set `LYLA_HOME` to an empty folder as well.
+For a test, `LYLA_SERVER=http://localhost:3210` points her at a local server. Set `LYLA_HOME` to an empty folder as well.
 
 ## What she keeps
 
@@ -121,10 +121,10 @@ Everything is in `~/Lyla`, as files you can read and edit while the app is close
 | File | Holds |
 |---|---|
 | `character.md` | who she is and how she talks |
-| `settings.json` | the phone switches, T3 Code projects outside `~/.t3/projects`, and the address of a PA of your own |
+| `settings.json` | the phone switches, T3 Code projects outside `~/.t3/projects`, and the address of a server of your own |
 | `threads.json` | the T3 Code threads she started |
 | `waiting.json`, `outbox.jsonl` | what waits for your yes, and notifications on their way to Telegram |
-| `pa.json` | what she and PA last agreed on. Do not edit it |
+| `server.json` | what she and the server last agreed on. Do not edit it |
 | `memory.md` | what she knows about you, one fact per line |
 | `chats.json` | the conversations, with their names and pins |
 | `chats/*.jsonl` | the messages of each. Deleted ones go to `chats/old` |
@@ -151,11 +151,11 @@ What an agent opens goes to Anthropic. Its reports stay in `news/`, and the newe
 |---|---|
 | `state.blood` | what is on screen, and how a click or a message changes it |
 | `store.blood` | reads and writes `~/Lyla`, and writes the brief for each question |
-| `sync.blood` | keeps to-dos, notes and the journal the same as in PA |
+| `sync.blood` | keeps to-dos, notes and the journal the same as on the server |
 | `brain.blood` | her default character, what agents are told, the answer formats and the `claude` processes |
 | `chores.blood` | reminders, and running the agents |
 | `threads.blood` | T3 Code: the open threads, and starting one after a yes |
-| `phone.blood` | passes messages between this Mac and PA |
+| `phone.blood` | passes messages between this Mac and the server |
 | `view.blood` | draws the window: Talk, Agents and Settings |
 | `chat.blood` | draws the chat |
 | `pages.blood` | draws Notes and Journal |
@@ -168,7 +168,7 @@ What an agent opens goes to Anthropic. Its reports stay in `news/`, and the newe
 | `pen.m` | the large text box, a macOS text view, because Blood 0.0.25 has none that wraps on the Mac |
 | `menu.m` | the items in the menu bar, the window's place and the logo |
 | `stay.blood` | switches working with the window closed on and off |
-| `assets/pa.icon` | the app icon, a copy of the one in PA's phone app |
+| `assets/pa.icon` | the app icon, a copy of the one in the Lyla phone app |
 | `ask.blood` | the terminal version |
 
 The chat's layout follows [T3 Chat](https://t3.chat). The Markdown takes its sizes and spacing from [T3 Code](https://github.com/pingdotgg/t3code) (MIT, Copyright (c) 2026 T3 Tools Inc.).

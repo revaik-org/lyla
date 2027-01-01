@@ -359,7 +359,7 @@ priv fn button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: 
 }
 
 priv fn pa_label(s: State) -> str {
-    if !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Connected to PA" } else { "Connect your PA account" }
+    if !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Connected to the server" } else { "Connect your Lyla account" }
 }
 
 /// The planner's side: the day, and the to-dos next to it.
@@ -382,7 +382,7 @@ priv fn plan_board(s: State, mut v: ui.View<Msg>, wide: f32) {
                 }
                 if !any { v.text("none", "Nothing to do. Say \"remind me to...\" and it lands here.", muted) }
             }
-            // To-dos are also in PA.
+            // To-dos are also on the server.
             button(mut v, "pa", pa_label(s), false, .Pair)
         }
     }
@@ -500,13 +500,13 @@ priv fn card_page(s: State, mut v: ui.View<Msg>, wide: f32, a: Agent, c: DeskCar
     }
 }
 
-/// What she was asked to remove from PA, each with a yes and a no.
+/// What she was asked to remove from the server, each with a yes and a no.
 priv fn removals(s: State, mut v: ui.View<Msg>, w: f32) {
     let box_st = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 10.0, right: 10.0, bottom: 10.0 }, radius: 12.0, bg: .Some(ink(CARD)), border_w: 1.0, border: edge(0.1) })
     let st = v.style(words(14.0, TEXT))
     for i in 0..s.asks.len() {
         let r = s.asks[i]
-        let what = if r.kind == "note" { "Delete the note \"${r.title}\" and its photos, here and in your PA account?" } else { "Delete \"${r.title}\" here and in your PA account?" }
+        let what = if r.kind == "note" { "Delete the note \"${r.title}\" and its photos, here and in your Lyla account?" } else { "Delete \"${r.title}\" here and in your Lyla account?" }
         v.col_at("remove", i, ui.Box { w: .Fixed(w), pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.row("row", ui.Box { gap: 8.0, align: .Center, style: box_st }) { mut v =>
                 v.text_box("what", what, .Fill, .Hug, st)
@@ -764,7 +764,7 @@ priv fn settings(s: State, mut v: ui.View<Msg>, a: Agent, wide: f32) {
             part(mut v, "sees", "What it can look at", "One thing only, so that what is private cannot reach the web. It reads, and changes nothing there. For something else, make a new agent.") { mut v =>
                 v.text("text", match a.source { "google" => "Your Gmail and Google Calendar", "you" => "Your plans, to-dos, journal and notes", _ => "The web" }, body)
             }
-            part(mut v, "when", "When it runs by itself", "It runs while PA is open, or in the background.") { mut v =>
+            part(mut v, "when", "When it runs by itself", "It runs while Lyla is open, or in the background.") { mut v =>
                 v.row("every", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
                     let kinds = [("", "Only when asked"), ("daily", "Every day"), ("weekly", "Every week")]
                     for i in 0..kinds.len() { choice(mut v, i, kinds[i].1, a.every == kinds[i].0, .Every(kinds[i].0.clone())) }
@@ -963,7 +963,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     let keys = v.style(words(13.0, MUTED))
     group(mut v, "app", "") { mut v =>
         if !s.app.is_empty() {
-            setting(mut v, "stay", true, "Keep working when the window is closed", if s.staying { "One moment" } else { "Reminders, agents and your phone keep going, from login on. PA then takes about three seconds longer to open." }) { mut v =>
+            setting(mut v, "stay", true, "Keep working when the window is closed", if s.staying { "One moment" } else { "Reminders, agents and your phone keep going, from login on. Lyla then takes about three seconds longer to open." }) { mut v =>
                 toggle(mut v, "Keep working when the window is closed", s.stays != s.staying, .Stay)
             }
         }
@@ -978,28 +978,28 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn account(s: State, mut v: ui.View<Msg>) {
-    group(mut v, "pa", "PA account") { mut v =>
+    group(mut v, "pa", "Lyla account") { mut v =>
         let note = if s.pa.on && !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Your to-dos, notes and journal are the same here, on your phone and on the web." } else { "Keep your to-dos, notes and journal the same here, on your phone and on the web." }
         setting(mut v, "account", true, if s.pa.on { "Connected" } else { "Not connected" }, note) { mut v =>
             if s.pa.on {
                 button(mut v, "sync", if s.pa_locked { "Sign in again" } else { "Sync now" }, s.pa_locked, .Pair)
                 button(mut v, "unpair", "Disconnect", false, .Unpair)
-            } else { button(mut v, "pair", if s.pa_says.is_empty() { "Connect your PA account" } else { s.pa_says.clone() }, s.pa_says.is_empty(), .Pair) }
+            } else { button(mut v, "pair", if s.pa_says.is_empty() { "Connect your Lyla account" } else { s.pa_says.clone() }, s.pa_says.is_empty(), .Pair) }
         }
-        setting(mut v, "web", false, "PA on the web", "The same account in your browser.") { mut v => button(mut v, "open", "Open", false, .Open(s.pa.at.clone())) }
+        setting(mut v, "web", false, "Lyla on the web", "The same account in your browser.") { mut v => button(mut v, "open", "Open", false, .Open(s.pa.at.clone())) }
     }
     group(mut v, "phone", "Phone") { mut v =>
         setting(mut v, "answer", true, "Answer my phone", phone_line(s)) { mut v => toggle(mut v, "Answer my phone", s.settings.phone, .Phone) }
         if s.settings.phone && s.has_t3 {
-            setting(mut v, "starts", false, "Let my phone start T3 work", "Whoever is signed in to your PA could then run agents on this Mac.") { mut v => toggle(mut v, "Let my phone start T3 work", s.settings.phone_starts, .PhoneStarts) }
+            setting(mut v, "starts", false, "Let my phone start T3 work", "Whoever is signed in to your server could then run agents on this Mac.") { mut v => toggle(mut v, "Let my phone start T3 work", s.settings.phone_starts, .PhoneStarts) }
         }
     }
 }
 
 priv fn phone_line(s: State) -> str {
-    if !s.settings.phone { "Talk to me from PA on your phone. PA's server then keeps those messages and my reports, messages for 30 days." }
-    else if !s.pa.on { "Waiting for you to connect your PA account" }
-    else if s.pa_locked { "Waiting for you to sign in to PA" }
+    if !s.settings.phone { "Talk to me from the Lyla phone app. The server then keeps those messages and my reports, messages for 30 days." }
+    else if !s.pa.on { "Waiting for you to connect your Lyla account" }
+    else if s.pa_locked { "Waiting for you to sign in to the server" }
     else if s.phone_says.is_empty() { "Connecting" } else { s.phone_says.clone() }
 }
 

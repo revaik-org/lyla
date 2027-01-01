@@ -111,7 +111,7 @@ priv fn veil(first: u32, second: u32) -> std.bytes.Bytes {
 
 /// The side of the logo and the faces in pixels.
 pub const LOGO: u64 = 256
-/// PA's mascot without a mood, and then one for each of `MOODS`.
+/// Lyla's mascot without a mood, and then one for each of `MOODS`.
 pub const FACE_FILES: [str; 5] = ["idle", "calm", "focused", "tired", "low"]
 
 /// Paints the pictures and hands them to the window, with the ones `given` by macOS: the app's logo and the faces.

@@ -1,5 +1,5 @@
 /// The chat, laid out like T3 Chat: the conversations on the left, the open one next to them, and the
-/// text box at the bottom edge. The colours are PA's own.
+/// text box at the bottom edge. The colours are Lyla's own.
 namespace lyla
 
 priv const RAIL: f32 = 256.0

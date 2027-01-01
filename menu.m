@@ -61,7 +61,7 @@ int32_t lyla_menu_open(void) {
     // Blood's order is the app, Edit, View and Window.
     NSMenu *app = [bar itemAtIndex:0].submenu;
     NSMenu *view = [bar itemAtIndex:2].submenu;
-    [app insertItemWithTitle:@"About PA" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
+    [app insertItemWithTitle:@"About Lyla" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
     [app insertItem:NSMenuItem.separatorItem atIndex:1];
     [app insertItem:item(@"Settings…", @",", 5) atIndex:2];
     [app insertItem:NSMenuItem.separatorItem atIndex:3];
@@ -83,7 +83,7 @@ int32_t lyla_menu_open(void) {
     [file addItem:item(@"Talk to Lyla", @"l", 7)];
 
     NSMenu *help = add_menu(bar, @"Help", bar.numberOfItems);
-    [help addItem:item(@"PA on the Web", @"", 8)];
+    [help addItem:item(@"Lyla on the Web", @"", 8)];
     NSApp.helpMenu = help;
 
     // The window opens where it was left.

@@ -1,5 +1,5 @@
 /// What Lyla does on her own: reminders, and running her agents when they are asked or due. The
-/// window does it while it is open, and `PA --background` does it the rest of the time. A lock
+/// window does it while it is open, and `Lyla --background` does it the rest of the time. A lock
 /// lets only one of them. It reads the window's files and writes only `alerted`, `runs.json`,
 /// `news/` and `done/`.
 namespace lyla
@@ -92,7 +92,7 @@ pub fn remind(dir: str, now: str) needs { std.sys.Fs, ui.desktop.Host } fails { 
     let today = now[0..10]
     let todos = load_todos(dir)?
     let pa = load_pa(dir)?
-    // PA sends its own reminders for the to-dos it knows.
+    // The server sends its own reminders for the to-dos it knows.
     if pa.on { todos.retain { t => !pa.todos.any({ b => b.id == t.id && b.due == t.due && b.time == t.time }) } }
     let items = due(load_plan(dir, today)?, todos, today, from, now)
     if items.len() == 1 { alert(dir, "Reminder", items[0])? }
@@ -104,7 +104,7 @@ pub fn tell(title: str, body: str) needs { ui.desktop.Host } fails { ui.desktop.
     ui.desktop.notify(ui.desktop.Notification { title: title.clone(), body: body.clone() })?
 }
 
-/// A notification here, and in the owner's Telegram when the phone link is on. PA sends that one.
+/// A notification here, and in the owner's Telegram when the phone link is on. The server sends that one.
 pub fn alert(dir: str, title: str, body: str) needs { std.sys.Fs, ui.desktop.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, ui.desktop.Error } {
     if load_settings(dir)?.phone {
         let lock = std.sys.Fs.lock_path(outbox_path(dir))?

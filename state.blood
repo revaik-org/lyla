@@ -9,7 +9,7 @@ pub struct Line {
     pub day: str
     pub time: str
     pub text: str
-    /// PA's name for a message that came from the phone.
+    /// The server's name for a message that came from the phone.
     pub id: str = ""
 }
 
@@ -56,7 +56,7 @@ pub struct Todo {
     pub repeat: str = ""
     pub done: bool = false
     pub done_on: str = ""
-    /// The rest comes from PA, and is empty until this to-do is in PA too.
+    /// The rest comes from the server, and is empty until this to-do is on the server too.
     pub id: str = ""
     pub notes: str = ""
     pub list: str = ""
@@ -219,7 +219,7 @@ pub struct Answer {
 /// What the owner switched on, and the T3 Code projects outside its own folder.
 @derive(std.Json, Eq, Show)
 pub struct Settings {
-    /// Pass messages between this Mac and PA's phone app.
+    /// Pass messages between this Mac and the Lyla phone app.
     pub phone: bool = false
     /// A yes on the phone may start work in T3 Code.
     pub phone_starts: bool = false
@@ -233,15 +233,15 @@ pub struct Settings {
     /// What runs the chat, and the agents that look at what Lyla keeps.
     pub chat: Brain = Brain {}
     pub agents: Brain = Brain {}
-    /// The address of a PA of one's own. Empty for the usual one.
-    pub pa: str = ""
+    /// The address of the owner's Lyla server. Empty until they set it, and sync stays off until then.
+    pub server: str = ""
 }
 
 /// What waits for a yes, kept so that it outlives a restart.
 @derive(std.Json, Eq, Show)
 pub struct Waiting { pub asks: Vec<Removal> = [], pub starts: Vec<Job> = [], pub chat: str = "" }
 
-/// A to-do or note in PA that Lyla was asked to remove. `kind` is "todo" or "note".
+/// A to-do or note on the server that Lyla was asked to remove. `kind` is "todo" or "note".
 @derive(std.Json, Eq, Show)
 pub struct Removal { pub kind: str, pub id: str, pub title: str }
 
@@ -375,15 +375,15 @@ pub struct State {
     pub todos_changed: bool = false
     pub agents_changed: bool = false
     pub desks_changed: bool = false
-    /// What this Mac and PA last agreed on.
+    /// What this Mac and the server last agreed on.
     pub pa: Pa = Pa {}
     pub pa_changed: bool = false
-    /// What to do about PA after this frame: "in", "out" or "sync".
+    /// What to do about the server after this frame: "in", "out" or "sync".
     pub pa_want: str = ""
-    /// How PA is doing, in a few words.
+    /// How the server is doing, in a few words.
     pub pa_says: str = ""
     pub pa_busy: bool = false
-    /// PA no longer accepts the sign-in.
+    /// The server no longer accepts the sign-in.
     pub pa_locked: bool = false
     /// Removals that wait for the owner's yes, until the next question.
     pub asks: Vec<Removal> = []
@@ -459,7 +459,7 @@ pub const FIRST: str = "first"
 
 /// What the buttons over a note do to the picked words, each with its symbol.
 pub const MARKS: [(str, str); 5] = [("Bold", "bold"), ("Italic", "italic"), ("Heading", "textformat.size"), ("Bullet list", "list.bullet"), ("Quote", "text.quote")]
-/// PA's moods, each with its colour. The faces come in the same order, after the one without a mood.
+/// Lyla's moods, each with its colour. The faces come in the same order, after the one without a mood.
 pub const MOODS: [(str, u32); 4] = [("Calm", 0x3ecf9a), ("Focused", 0xff6b2c), ("Tired", 0x9f85ff), ("Low", 0x3d7bff)]
 
 /// Agents to start with. The first three are there from the beginning.
@@ -633,7 +633,7 @@ pub fn reply(mut s: State, text: str) {
     if chat_at(s, s.asking) is .Some(i) { s.chats[i].lines.push(Line { who: "lyla", day: s.today.clone(), time: s.time.clone(), text: text.trim() }) }
 }
 
-/// Puts a message in the open conversation or a new one. One from the phone has PA's `id`, goes to a
+/// Puts a message in the open conversation or a new one. One from the phone has the server's `id`, goes to a
 /// conversation of its own, and leaves the open page alone.
 pub fn say_as(mut s: State, text: str, id: str) {
     let chat = if !id.is_empty() { PHONE } else { s.here.clone() }
@@ -683,10 +683,10 @@ priv fn put_out(mut s: State, x: Sheet) {
     s.tab = x.tab
 }
 
-/// The note in PA behind a file here.
+/// The note on the server behind a file here.
 pub fn pa_note_of(s: State, file: str) -> Option<u64> { s.pa.notes.find_index({ n => n.file == file }) }
 
-/// How a note is called: its title in PA, which can hold what a file name cannot, or its file.
+/// How a note is called: its title on the server, which can hold what a file name cannot, or its file.
 pub fn note_name(s: State, n: Note) -> str {
     let old = pa_note_of(s, n.title)
     if old is .Some(i) {
@@ -697,7 +697,7 @@ pub fn note_name(s: State, n: Note) -> str {
     n.title.clone()
 }
 
-/// The mood of a day, or an empty string. One picked here counts before PA has heard of it.
+/// The mood of a day, or an empty string. One picked here counts before the server has heard of it.
 pub fn mood_of(s: State, day: str) -> str {
     if s.pa.picks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
     if s.pa.days.find({ d => d.day == day }) is .Some(d) { return d.mood ?? "" }
@@ -719,7 +719,7 @@ pub fn streak(s: State) -> u64 {
 /// The month the journal shows, as YYYY-MM.
 pub fn month_of(s: State) -> str { if s.month.is_empty() { s.today[0..7].clone() } else { s.month.clone() } }
 
-/// The first month with an entry, here or in PA.
+/// The first month with an entry, here or on the server.
 pub fn first_month(s: State) -> str {
     let out: str = s.today[0..7].clone()
     if !s.days.is_empty() && s.days[0] < out { out = s.days[0][0..7].clone() }
@@ -1023,7 +1023,7 @@ pub fn chosen(s: State, item: i32) -> Option<Msg> {
 pub fn now(s: State) -> str { "${s.today} ${s.clock}" }
 
 /// Ticks a to-do off or back on. A repeating one moves to its next day and stays open, unless it is
-/// `paired` with one in PA: there, ticking it off makes PA add the next one.
+/// `paired` with one on the server: there, ticking it off makes the server add the next one.
 // shortcut: a monthly to-do due on the 31st stays on the 28th after February, keep its first day if that matters.
 pub fn finish(mut t: Todo, today: str, paired: bool) {
     if t.repeat.is_empty() || (paired && !t.id.is_empty()) {

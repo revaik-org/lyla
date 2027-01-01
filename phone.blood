@@ -1,5 +1,5 @@
-/// Lyla on the phone: PA passes messages between the owner's phone, browser or Telegram and this
-/// Mac. This Mac asks PA for them, so nothing here listens for connections. Off until switched on.
+/// Lyla on the phone: the server passes messages between the owner's phone, browser or Telegram and this
+/// Mac. This Mac asks the server for them, so nothing here listens for connections. Off until switched on.
 namespace lyla
 
 priv const CALM_NS: u64 = 15_000_000_000
@@ -43,9 +43,9 @@ pub struct Phone {
     next: u64
     /// Until when to ask often.
     quick: u64
-    /// Messages PA still waits for an answer to.
+    /// Messages the server still waits for an answer to.
     open: Vec<str>
-    /// The status PA has, and the one on its way.
+    /// The status the server has, and the one on its way.
     sent: str
     sending: str
     /// The alerts on their way.
@@ -69,12 +69,12 @@ pub fn card_id(r: Removal) -> str { "${r.kind}:${r.id}" }
 /// What waits for a yes, as the phone shows it.
 pub fn cards(s: State) -> Vec<Card> {
     let out: Vec<Card> = []
-    for r in s.asks { out.push(Card { id: card_id(r), title: "Delete \"${r.title}\"?", detail: if r.kind == "note" { "The note and its photos go, on the Mac and in your PA account." } else { "It goes on the Mac and in your PA account." }, yes: "Delete", no: "Keep", here: true }) }
+    for r in s.asks { out.push(Card { id: card_id(r), title: "Delete \"${r.title}\"?", detail: if r.kind == "note" { "The note and its photos go, on the Mac and in your Lyla account." } else { "It goes on the Mac and in your Lyla account." }, yes: "Delete", no: "Keep", here: true }) }
     for j in s.starts { out.push(Card { id: j.id.clone(), title: job_title(s, j), detail: j.message.clone(), yes: "Start", no: "Not now", here: s.settings.phone_starts }) }
     out
 }
 
-/// Answers for the messages PA waits on. One that failed says why, or the phone would wait for ever.
+/// Answers for the messages the server waits on. One that failed says why, or the phone would wait for ever.
 pub fn answers(s: State, open: Vec<str>) -> Vec<Told> {
     let out: Vec<Told> = []
     for id in open {
@@ -88,7 +88,7 @@ pub fn answers(s: State, open: Vec<str>) -> Vec<Told> {
     out
 }
 
-/// Takes in what PA passed on: the next message when Lyla is free, and yes or no to what she asked.
+/// Takes in what the server passed on: the next message when Lyla is free, and yes or no to what she asked.
 pub fn take_mail(mut s: State, messages: Vec<Asked>, choices: Vec<Choice>) {
     for c in choices { decide(mut s, c.card, c.choice == "yes", .Phone) }
     for m in messages {
@@ -136,7 +136,7 @@ pub fn drop_alerts(dir: str, n: u64) needs { std.sys.Fs } fails { std.sys.IoErro
     if wrote is .Err(e) { fail e }
 }
 
-/// Talks to PA when it is time to, or takes in what PA said.
+/// Talks to the server when it is time to, or takes in what the server said.
 pub fn phone(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     try {
         match move std.mem.replace(mut p.going, .None) {
@@ -148,8 +148,8 @@ pub fn phone(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Cl
         }
     } catch {
         std.sys.IoError { path, kind } => { s.phone_says = "$path: ${kind.message()}"; p.next = std.sys.Clock.now() + CALM_NS }
-        std.Malformed { .. } => { s.phone_says = "PA sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
-        std.json.Bad { .. } => { s.phone_says = "PA sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
+        std.Malformed { .. } => { s.phone_says = "The server sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
+        std.json.Bad { .. } => { s.phone_says = "The server sent something I could not read"; p.next = std.sys.Clock.now() + CALM_NS }
     }
 }
 
@@ -174,7 +174,7 @@ priv fn came_back(mut p: Phone, mut s: State, out: str) needs { std.sys.Fs, std.
     let r = if got.is_empty() { Reply { code: 0, body: "", token: "" } } else { got[0].clone() }
     let now = std.sys.Clock.now()
     if r.code != 200 {
-        s.phone_says = match r.code { 0 => "I can't reach PA, so I'll try again", 401 => "PA asks you to sign in again", 404 => "This PA is too old for the phone link", _ => "PA has a problem (error ${r.code})" }
+        s.phone_says = match r.code { 0 => "I can't reach the server, so I'll try again", 401 => "The server asks you to sign in again", 404 => "This server is too old for the phone link", _ => "The server has a problem (error ${r.code})" }
         p.next = now + if r.code == 0 { CALM_NS } else { LATER_NS }
         // Without this, waiting answers would be sent again at once.
         p.open = []

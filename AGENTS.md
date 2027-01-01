@@ -1,4 +1,4 @@
-# Working on PA
+# Working on Lyla
 
 For coding agents that change this app. The setup steps are in `SETUP.md`. The plans for the open source release, the module split and the new name (Tend) are in `docs/open-source-plan.md`.
 
@@ -11,16 +11,16 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 | `state.blood` | what Lyla holds while she runs, and how each click or keystroke changes it. Touches no file or process |
 | `main.blood` | the window loop. `on` and `draw` stay pure; files and the model are handled between frames. Also the background mode and the lock that lets only one Lyla hold the conversation |
 | `store.blood` | reads and writes the plain files in `~/Lyla`, and writes the brief for each question |
-| `sync.blood` | keeps to-dos, notes and the journal the same here and in PA |
+| `sync.blood` | keeps to-dos, notes and the journal the same here and on the server |
 | `brain.blood` | one process per question, the default character, the first talk, what agents are told and the answer schemas |
 | `providers.blood` | the programs Lyla can think with (Claude, Codex, Gemini CLI, Cursor, OpenCode), their commands, and which one runs the chat and each agent |
 | `voice.blood` | reads answers to spoken questions aloud with the Mac's `say` |
 | `chores.blood` | reminders, and running agents when asked or due. Writes only `alerted`, `runs.json`, `news/` and `done/` |
 | `threads.blood` | T3 Code's coding agents through the `t3` command |
-| `phone.blood` | passes messages between PA and this Mac. This Mac asks PA, so nothing listens for connections |
+| `phone.blood` | passes messages between the server and this Mac. This Mac asks the server, so nothing listens for connections |
 | `view.blood` | the window: Talk (home), the dock, Agents with their desk boards and card pages, Settings, and the small blocks (`card`, `button`, `item` and the rest) |
 | `chat.blood` | the chat, laid out like T3 Chat |
-| `pages.blood` | Notes and Journal, laid out like PA's phone app |
+| `pages.blood` | Notes and Journal, laid out like the Lyla phone app |
 | `markdown.blood` | reads Markdown with Blood's `md` and draws it with T3 Code's sizes |
 | `art.blood` | paints the glow and the orb as pictures, because the toolkit has two-colour gradients only |
 | `ears.blood` | talks to the `ears` listening program |

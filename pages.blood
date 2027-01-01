@@ -1,4 +1,4 @@
-/// Notes and Journal, laid out like PA's phone app: a list of cards, a calendar coloured by mood, and
+/// Notes and Journal, laid out like the Lyla phone app: a list of cards, a calendar coloured by mood, and
 /// one note or day at a time to write in.
 namespace lyla
 
@@ -6,7 +6,7 @@ priv const COLUMN: f32 = 720.0
 priv const WIDE: f32 = 920.0
 priv const MONTH_W: f32 = 340.0
 
-/// The orange button of PA's phone app, with its dark ring.
+/// The orange button of the Lyla phone app, with its dark ring.
 priv fn primary(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
     let ring = v.style(ui.Style { pad: ui.Insets.all(3.0), radius: 13.0, bg: .Some(ink(0x6a2710)) })
     let st = v.style(ui.Style { pad: ui.Insets.xy(18.0, 11.0), radius: 10.0, gradient: .Some(ui.Gradient { from: ink(0xff6b2c), to: ink(0xee4c14), vertical: true }), color: .Some(ink(0xffffff)), ..strong(15.0) })
@@ -147,7 +147,7 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
             v.row("does", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 if !x.text.trim().is_empty() { copy_button(mut v, x.text, s.copied, "Copy the text") }
                 if x.tab == NOTES && !x.name.is_empty() {
-                    if s.sure { button(mut v, "sure", if pa_note_of(s, x.name) is .Some(_) { "Really delete it, and its photos in PA?" } else { "Really delete it?" }, false, .Shred) } else { tiny(mut v, "delete", "trash", "Delete this note", .Shred) }
+                    if s.sure { button(mut v, "sure", if pa_note_of(s, x.name) is .Some(_) { "Really delete it, and its photos on the server?" } else { "Really delete it?" }, false, .Shred) } else { tiny(mut v, "delete", "trash", "Delete this note", .Shred) }
                 }
             }
         }
@@ -159,7 +159,7 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
 
 // ---- Journal
 
-/// PA's mascot, with the face of a mood.
+/// Lyla's mascot, with the face of a mood.
 priv fn mascot(s: State, mut v: ui.View<Msg>, mood: str, size: f32) {
     let i = match MOODS.find_index({ m => m.0 == mood }) { .Some(i) => i + 1, .None => 0 }
     if s.art is .Some(art) { v.image("face", ui.Size { w: size, h: size }, art.faces[i]) } else { v.spacer("face", .Fixed(size), .Fixed(size)) }
@@ -198,7 +198,7 @@ priv fn journal_page(s: State, mut v: ui.View<Msg>) {
         for day in days { entry(s, mut v, day, wide) }
         if days.is_empty() {
             let coming = s.pa.marks.any({ m => m.day.starts_with(month) && m.day != s.today })
-            v.text("none", if coming { "Bringing the entries of ${month_name(month)} from PA." } else { "Nothing written in ${month_name(month)}${if month == s.today[0..7] { " before today" } else { "" }}." }, muted)
+            v.text("none", if coming { "Bringing the entries of ${month_name(month)} from the server." } else { "Nothing written in ${month_name(month)}${if month == s.today[0..7] { " before today" } else { "" }}." }, muted)
             if month > first_month(s) { button(mut v, "earlier", "Show the month before", false, .Month(-1)) }
         }
     } } }

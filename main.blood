@@ -258,7 +258,7 @@ priv fn menus(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool need
     }
 }
 
-/// Lyla without a window: the conversation, PA, the phone and T3 Code.
+/// Lyla without a window: the conversation, sync, the phone and T3 Code.
 priv struct Quiet { s: State, going: Option<Thought>, sync: Sync, phone: Phone, work: Work }
 
 priv fn Quiet.stop(move q: Quiet) needs { std.sys.Process } {
@@ -277,7 +277,7 @@ priv fn wake() -> Option<Quiet> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, 
     }
 }
 
-/// `PA --background`: everything but the window, until launchd stops it. While the window is
+/// `Lyla --background`: everything but the window, until launchd stops it. While the window is
 /// open it only does the chores.
 priv fn background() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, ui.desktop.Host, ui.desktop.CredentialHost, RunLoop } {
     let dir = home()
