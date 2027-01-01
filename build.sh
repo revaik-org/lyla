@@ -31,7 +31,7 @@ export PATH="\$here:$found\$HOME/.t3/bin:\$HOME/.local/bin:/opt/homebrew/bin:/us
 $account
 # Claude can be somewhere only the login shell knows, such as a Node version manager.
 command -v claude >/dev/null || PATH="\$PATH:\$(/bin/zsh -lic 'printf "\\n%s" "\$PATH"' 2>/dev/null | tail -1)"
-# Without it `claude -p` starts before the claude.ai connectors are ready, so the Google agents see no Gmail or Calendar.
+# Without it, claude -p starts before the claude.ai connectors are ready, so the Google agents see no Gmail or Calendar.
 export MCP_CONNECTION_NONBLOCKING=0
 LYLA_APP=\$(cd "\$here/../.." && pwd)
 export LYLA_APP
