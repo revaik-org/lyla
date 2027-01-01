@@ -5,29 +5,17 @@
 namespace lyla
 
 /// What thinks for one part of Lyla. An empty model is the program's own default.
-/// `home` is the Claude Code account folder, given to Claude as CLAUDE_CONFIG_DIR. Empty is the one Lyla started with.
+/// `home` is the folder of an added account, given as CLAUDE_CONFIG_DIR or CODEX_HOME. Empty is the program's usual one.
 @derive(std.Json, Eq, Show)
 pub struct Brain { pub provider: str = "claude", pub model: str = "", pub home: str = "" }
 
-/// A folder Claude Code keeps one account in, like the home path of a Claude instance in T3 Code.
-@derive(Eq, Show)
-pub struct ClaudeHome { pub name: str, pub path: str }
+/// An account the owner added under Models, as T3 Code has them: Claude Code or Codex, with the folder it
+/// keeps its sign-in in. Lyla gives that folder as CLAUDE_CONFIG_DIR or CODEX_HOME. Nothing is guessed.
+@derive(std.Json, Eq, Show)
+pub struct Account { pub name: str, pub provider: str = "claude", pub home: str }
 
-/// Every `.claude*` folder in `user` that holds a `.claude.json`, so each Claude account on this computer is a choice.
-pub fn claude_homes(user: str) -> Vec<ClaudeHome> needs { std.sys.Fs } {
-    let out: Vec<ClaudeHome> = []
-    let entries = match try std.sys.Fs.list(user) { .Ok(e) => e, .Err(_) => return out }
-    for e in entries {
-        if !e.name.starts_with(".claude") { continue }
-        let path = std.path.join(user, e.name)
-        if (try std.sys.Fs.exists(std.path.join(path, ".claude.json"))) != .Ok(true) { continue }
-        let rest = std.text.strip_prefix(e.name, ".claude") ?? ""
-        let word = if rest.is_empty() { "" } else { rest[1..rest.len()].clone() }
-        out.push(ClaudeHome { name: if word.is_empty() { "Claude" } else { "Claude $word" }, path: move path })
-    }
-    out.sort_by { a, b => a.name.cmp(b.name) }
-    out
-}
+/// The programs that keep their sign-in in a folder, so that several accounts can sit side by side.
+pub const WITH_ACCOUNTS: [str; 2] = ["claude", "codex"]
 
 pub struct Provider {
     pub id: str
@@ -97,8 +85,10 @@ pub fn asking(b: Brain, tools: Vec<str>, schema: str, system: str, prompt: str) 
         cmd.args.push(schema.clone())
         return (move cmd, prompt.clone())
     }
-    let cmd = std.sys.command("sh")
-    cmd.args = ["-c", ASK, "lyla", p.id.clone(), schema.clone(), b.model.clone()]
+    // A Codex account is its CODEX_HOME, set through env as for Claude.
+    let cmd = std.sys.command(if p.id == "codex" && !b.home.is_empty() { "env" } else { "sh" })
+    cmd.args = if p.id == "codex" && !b.home.is_empty() { ["CODEX_HOME=${b.home}", "sh"] } else { [] }
+    for a in ["-c", ASK, "lyla", p.id.clone(), schema.clone(), b.model.clone()] { cmd.args.push(a.clone()) }
     let input = "$system\n\n# The question\n\n$prompt"
     if !p.schema { input.push("\n\nAnswer with only one JSON object that matches this JSON Schema, and nothing else:\n$schema\n") }
     (move cmd, move input)
@@ -137,8 +127,8 @@ pub fn json_object(text: str) -> Option<str> {
 pub fn chat_brain(s: Settings) -> Brain { s.chat.clone() }
 
 /// What runs agent `a`. One on the web or in Google uses Claude, the only program that can be kept to that one source.
-/// It keeps the Claude account picked for the agents, or else the chat's.
+/// When the agents use another program, it takes the chat's Claude account, if the chat is on Claude.
 pub fn agent_brain(s: Settings, a: Agent) -> Brain {
     if a.source == "you" || s.agents.provider == "claude" { return s.agents.clone() }
-    Brain { home: if !s.agents.home.is_empty() { s.agents.home.clone() } else if s.chat.provider == "claude" { s.chat.home.clone() } else { "" } }
+    Brain { home: if s.chat.provider == "claude" { s.chat.home.clone() } else { "" } }
 }

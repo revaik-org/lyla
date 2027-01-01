@@ -43,8 +43,7 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     s.system = system()
     s.source = source_of(s.app, std.sys.Env.var_non_empty("LYLA_SOURCE") ?? "")
     s.commit = std.sys.Env.var_non_empty("LYLA_COMMIT") ?? ""
-    s.claude_homes = claude_homes(user())
-    s.claude_home = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? std.path.join(user(), ".claude")
+    s.user = user()
     s.has_parakeet = !s.app.is_empty() && (try std.sys.Fs.exists(std.path.join(s.app, "Contents/MacOS/ears"))) == .Ok(true)
     s
 }
@@ -342,6 +341,17 @@ priv fn background() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.s
     0
 }
 
+/// Adds the account being typed under Models when its folder is there. "~" is the owner's folder.
+priv fn add_account(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let typed = s.adding.home.trim()
+    let home = if typed == "~" { user() } else if typed.starts_with("~/") { std.path.join(user(), typed[2..].clone()) } else { typed.clone() }
+    if (try std.sys.Fs.exists(home)) != .Ok(true) { s.add_says = "There is no folder at $home."; return }
+    s.settings.accounts.push(Account { name: s.adding.name.trim(), provider: s.adding.provider.clone(), home })
+    s.adding = Account { name: "", provider: s.adding.provider.clone(), home: "" }
+    s.add_says = ""
+    s.settings_changed = true
+}
+
 /// ui.desktop cannot open links or folders on Linux, so there the desktop's own opener does it.
 priv fn xdg_open(system: str, what: str) -> bool needs { std.sys.Process } {
     if system != "linux" { return false }
@@ -352,7 +362,8 @@ priv fn xdg_open(system: str, what: str) -> bool needs { std.sys.Process } {
 
 /// Between frames: opens a clicked link, does the chores and shows what they brought.
 /// True when it looked at the files again.
-priv fn errands(mut s: State, mut chores: Chores) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
+priv fn errands(mut s: State, mut chores: Chores) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ui.desktop.Host, std.sys.Env } {
+    if s.add_want { s.add_want = false; add_account(mut s) }
     if !s.link.is_empty() {
         let url = std.mem.take(mut s.link)
         if (try ui.desktop.open_url(url)) is .Err(_) && !xdg_open(s.system, url) { s.error = "I could not open $url" }

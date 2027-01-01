@@ -68,6 +68,8 @@ Both pages look like the Lyla phone app. Open a note or a day, and write. The ap
 
 Settings, Models picks the program Lyla thinks with, and its model: one for the chat and Talk, and one for the agents that look at what she keeps. Claude, Codex, Gemini CLI, Cursor and OpenCode work, each through its own command line tool, installed and signed in on this Mac. Claude and Codex return the answer's shape themselves; the others are asked for it, and may look things up on the web while they think. Agents on the web or in your Google account always use Claude, the only one that can be kept to that one source.
 
+Each program uses the account it is signed in with. To use another Claude Code or Codex account, add it under Accounts on the same page: a name and the folder that account keeps its login in, such as `~/.claude-work` or `~/.codex-work`. Lyla runs that program with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set to the folder. Then pick the account next to the program. Lyla does not look for accounts by herself.
+
 ## Agents
 
 An agent has one job, its own conversation with you, a list of tasks and a schedule. Three are there from the start: Planner, which keeps your day and your to-dos, Videos, which keeps your video ideas, and Research.

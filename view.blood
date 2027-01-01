@@ -1080,24 +1080,23 @@ priv fn phone_line(s: State) -> str {
 priv fn models(s: State, mut v: ui.View<Msg>) {
     brain_group(mut v, s, "chat", "Chat and Talk", s.settings.chat, true)
     brain_group(mut v, s, "agents", "Agents", s.settings.agents, false)
+    accounts(s, mut v)
     let muted = v.style(words(13.0, MUTED))
-    v.text_box("web", "Agents on the web or in your Google account always use Claude, with the agents' Claude account. Claude is the only program that can be kept to that one source. Each program needs its command line tool installed and signed in. ./lyla doctor lists them.", .Fill, .Hug, muted)
+    v.text_box("web", "Agents on the web or in your Google account always use Claude, with the Claude account picked above. Claude is the only program that can be kept to that one source. Each program needs its command line tool installed and signed in. ./lyla doctor lists them.", .Fill, .Hug, muted)
 }
 
 /// One program Lyla can think with: a Claude account or another provider.
 priv struct Thinker { name: str, about: str, on: bool, msg: Msg }
 
-/// The programs to pick from. With more than one Claude account, each is its own choice, like T3 Code's Claude instances.
+/// The programs to pick from: each with its usual account, then the accounts the owner added for it.
 priv fn programs(s: State, b: Brain, chat: bool) -> Vec<Thinker> {
     let out: Vec<Thinker> = []
-    let now = if b.home.is_empty() { s.claude_home.clone() } else { b.home.clone() }
     for p in providers() {
-        if p.id == "claude" && s.claude_homes.len() > 1 {
-            for h in s.claude_homes {
-                out.push(Thinker { name: h.name.clone(), about: "Claude Code, signed in with ${tilde(h.path)}", on: b.provider == "claude" && h.path == now, msg: if chat { .ChatClaude(h.path.clone()) } else { .AgentsClaude(h.path.clone()) } })
-            }
-        } else {
-            out.push(Thinker { name: p.name.clone(), about: about_program(p.id), on: b.provider == p.id, msg: if chat { .ChatWith(p.id.clone()) } else { .AgentsWith(p.id.clone()) } })
+        let extra = s.settings.accounts.any({ a => a.provider == p.id })
+        out.push(Thinker { name: p.name.clone(), about: if extra { "${about_program(p.id)}, its usual account" } else { about_program(p.id) }, on: b.provider == p.id && b.home.is_empty(), msg: if chat { .ChatWith(p.id.clone()) } else { .AgentsWith(p.id.clone()) } })
+        for k in 0..s.settings.accounts.len() {
+            let a = s.settings.accounts[k]
+            if a.provider == p.id { out.push(Thinker { name: a.name.clone(), about: "${p.name}, signed in with ${tilde(a.home, s.user)}", on: b.provider == p.id && b.home == a.home, msg: if chat { .ChatAccount(k) } else { .AgentsAccount(k) } }) }
         }
     }
     out
@@ -1114,10 +1113,9 @@ priv fn about_program(id: str) -> str {
     }
 }
 
-/// "~/.claude-work" for the owner's own folder.
-priv fn tilde(path: str) -> str {
-    let i = path.rfind("/") ?? return path.clone()
-    "~/${path[i + 1..]}"
+/// "~/.claude-work" for a folder in the owner's own.
+priv fn tilde(path: str, user: str) -> str {
+    if !user.is_empty() && path.starts_with("$user/") { "~${path[user.len()..]}" } else { path.clone() }
 }
 
 /// How a model slug reads: "Sonnet 5.6" for claude-sonnet-5-6, "GPT-6.3 Astra" for gpt-6.3-astra.
@@ -1154,6 +1152,39 @@ priv fn brain_group(mut v: ui.View<Msg>, s: State, key: str, heading: str, b: Br
         if s.picking == "$key/model" && !p.models.is_empty() {
             pick_row(mut v, 0, "Default", "${p.name} picks", b.model.is_empty(), if chat { .ChatModel("") } else { .AgentsModel("") })
             for i in 0..p.models.len() { pick_row(mut v, i + 1, model_name(p.models[i]), p.models[i], b.model == p.models[i], if chat { .ChatModel(p.models[i].clone()) } else { .AgentsModel(p.models[i].clone()) }) }
+        }
+    }
+}
+
+/// More Claude Code and Codex accounts, each the folder it keeps its sign-in in, added by hand as in T3 Code.
+priv fn accounts(s: State, mut v: ui.View<Msg>) {
+    let warm = v.style(words(13.0, ORANGE))
+    group(mut v, "accounts", "Accounts") { mut v =>
+        for i in 0..s.settings.accounts.len() {
+            let a = s.settings.accounts[i]
+            v.col_ix(i, ui.Box {}) { mut v =>
+                setting(mut v, "account", i == 0, a.name, "${provider_of(a.provider).name}, signed in with ${tilde(a.home, s.user)}") { mut v =>
+                    button(mut v, "remove", if s.unadd == .Some(i) { "Really remove?" } else { "Remove" }, false, .Unadd(i))
+                }
+            }
+        }
+        setting(mut v, "add", s.settings.accounts.is_empty(), "Add an account", "Lyla uses each program's usual account. To use another, name it and give the folder it signs in with, such as ~/.claude-work. Lyla sets CLAUDE_CONFIG_DIR or CODEX_HOME to it.") { mut v =>
+            v.row("of", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                for k in 0..WITH_ACCOUNTS.len() { choice(mut v, k, provider_of(WITH_ACCOUNTS[k]).name, s.adding.provider == WITH_ACCOUNTS[k], .AccountOf(WITH_ACCOUNTS[k])) }
+            }
+        }
+        v.row("form", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 18.0, top: 0.0, right: 18.0, bottom: 14.0 } }) { mut v =>
+            let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), radius: 9.0, bg: .Some(ink(RAISED)), border_w: 1.0, border: edge(0.12), ..words(14.0, TEXT) })
+            v.col("name", ui.Box { w: .Fixed(150.0) }) { mut v => v.field("field", "Name", s.adding.name, ui.FieldSpec { h: .Fixed(34.0), style: st, follow_caret: true }) { move text => .AccountName(move text) } }
+            v.col("home", ui.Box { w: .Fill }) { mut v => v.field("field", if s.adding.provider == "codex" { "Folder, such as ~/.codex-work" } else { "Folder, such as ~/.claude-work" }, s.adding.home, ui.FieldSpec { h: .Fixed(34.0), style: st, follow_caret: true }) { move text => .AccountHome(move text) } }
+            button(mut v, "add", "Add", true, .AddAccount)
+        }
+        if !s.add_says.is_empty() {
+            v.row("says", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 18.0, top: 0.0, right: 18.0, bottom: 14.0 } }) { mut v =>
+                v.system_symbol("icon", "exclamationmark.triangle", 13.0, 11.0, 1, .Color { color: ink(ORANGE) })
+                v.text_box("text", s.add_says, .Fill, .Hug, warm)
+                v.describe_live_polite()
+            }
         }
     }
 }

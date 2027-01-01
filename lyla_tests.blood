@@ -940,23 +940,20 @@ test "each program gets its own command, and what it prints reads like Claude's"
     assert agent_brain(set, Agent { name: "R", ask: "", source: "web" }).provider == "claude" && agent_brain(set, Agent { name: "P", ask: "", source: "you" }).provider == "codex"
 }
 
-test "each Claude account folder is a choice, and Claude runs with the one picked" {
-    provide { std.sys.MemFs } {
-        for d in [".claude", ".claude-work", ".claude-personal", ".claude-flow", ".codex"] { std.sys.Fs.make_dir_all("/h/$d")? }
-        for d in [".claude", ".claude-work", ".claude-personal"] { std.sys.write_text("/h/$d/.claude.json", "{}")? }
-        let homes = claude_homes("/h")
-        assert homes.len() == 3 && homes[0].name == "Claude" && homes[1] == ClaudeHome { name: "Claude personal", path: "/h/.claude-personal" } && homes[2].name == "Claude work"
-        assert claude_homes("/missing").is_empty()
-    }
+test "an added account runs its program with its folder" {
     let (work, _) = asking(Brain { home: "/h/.claude-work" }, [], "{}", "", "Hi")
     assert work.program == "env" && work.args[0] == "CLAUDE_CONFIG_DIR=/h/.claude-work" && work.args[1] == "claude" && work.args.contains("--json-schema")
     let (usual, _) = asking(Brain { home: "/h/.claude" }, [], "{}", "", "Hi")
     assert usual.args[0] == "-u" && usual.args[2] == "claude"
     assert asking(Brain {}, [], "{}", "", "Hi").0.program == "claude"
-    assert on_claude(Brain { provider: "codex", model: "gpt-6.3-astra" }, "/h/.claude-work") == Brain { home: "/h/.claude-work" }
-    assert on_claude(Brain { model: "claude-opus-5-6" }, "/h/.claude").model == "claude-opus-5-6"
-    // An agent on the web keeps the agents' Claude account.
-    let set = Settings { agents: Brain { provider: "codex", home: "/h/.claude-work" } }
+    let (codex, _) = asking(Brain { provider: "codex", home: "/h/.codex-work" }, [], "{}", "", "Hi")
+    assert codex.program == "env" && codex.args[0] == "CODEX_HOME=/h/.codex-work" && codex.args[1] == "sh" && codex.args[5] == "codex"
+    assert asking(Brain { provider: "codex" }, [], "{}", "", "Hi").0.program == "sh"
+    let work_account = Account { name: "Work", home: "/h/.claude-work" }
+    assert on_account(Brain { provider: "codex", model: "gpt-6.3-astra" }, work_account) == Brain { home: "/h/.claude-work" }
+    assert on_account(Brain { model: "claude-opus-5-6" }, work_account).model == "claude-opus-5-6"
+    // An agent on the web takes the chat's Claude account when the agents use another program.
+    let set = Settings { chat: Brain { home: "/h/.claude-work" }, agents: Brain { provider: "codex", home: "/h/.codex-work" } }
     assert agent_brain(set, Agent { name: "R", ask: "", source: "web" }) == Brain { home: "/h/.claude-work" }
 }
 
@@ -1038,19 +1035,34 @@ test "each system reads aloud, updates and restarts with its own programs" {
     assert mac.args[1].contains("./lyla update nightly") && update_command("windows", "C:/code", "", false).args[6] == "stable"
 }
 
-test "Models names each Claude account and reads model slugs as words" {
+test "Models lists added accounts, and adds one only when its folder is there" {
     assert model_name("claude-sonnet-5-6") == "Sonnet 5.6" && model_name("claude-fable-5-2") == "Fable 5.2"
     assert model_name("gpt-6.3-astra") == "GPT-6.3 Astra" && model_name("odd") == "odd"
+    assert tilde("/Users/me/.claude-work", "/Users/me") == "~/.claude-work" && tilde("/Volumes/x", "/Users/me") == "/Volumes/x"
     provide { std.sys.MemFs } {
         let s = load("/l", "2026-12-28")?
-        s.claude_homes = [ClaudeHome { name: "Claude personal", path: "/h/.claude-personal" }, ClaudeHome { name: "Claude work", path: "/h/.claude-work" }]
-        s.claude_home = "/h/.claude-personal"
+        // Nothing is guessed: with no accounts added, each program has its usual one only.
+        assert programs(s, Brain {}, true).len() == 5 && programs(s, Brain {}, true)[0].on
+        press(mut s, .AddAccount)
+        assert !s.add_want && s.add_says.contains("name")
+        press(mut s, .AccountName("Work"))
+        press(mut s, .AccountHome("/h/.claude-work"))
+        press(mut s, .AddAccount)
+        assert s.add_want
+        s.settings.accounts.push(Account { name: "Work", home: "/h/.claude-work" })
+        s.add_want = false
+        press(mut s, .AddAccount)
+        assert !s.add_want && s.add_says.contains("already")
         let all = programs(s, Brain {}, true)
-        assert all.len() == 6 && all[0].name == "Claude personal" && all[0].on && !all[1].on && all[0].about.contains("~/.claude-personal")
+        assert all.len() == 6 && all[1].name == "Work" && all[0].about.contains("usual") && !all[1].on
         press(mut s, .Pick("chat/program"))
-        assert s.picking == "chat/program"
-        press(mut s, .ChatClaude("/h/.claude-work"))
+        press(mut s, .ChatAccount(0))
         assert s.picking == "" && s.settings.chat.home == "/h/.claude-work" && programs(s, s.settings.chat, true)[1].on
+        // Removing asks twice, forgets only the entry, and puts the usual account back where it was used.
+        press(mut s, .Unadd(0))
+        assert s.settings.accounts.len() == 1
+        press(mut s, .Unadd(0))
+        assert s.settings.accounts.is_empty() && s.settings.chat.home == "" && s.settings.chat.provider == "claude"
     }
 }
 
