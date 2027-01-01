@@ -983,3 +983,17 @@ test "Update pulls only in the folder the app was built from, once at a time" {
         assert s.restart
     }
 }
+
+test "TinyASR listens when it is picked or when Parakeet is not built, in the chosen language" {
+    provide { std.sys.MemFs } {
+        let s = load("/l", "2026-12-28")?
+        assert tiny_ears(s) && ears_command(s).program == "ears-tiny"
+        assert ears_command(s).args == ["--models", "/l/models", "--lang", "en"]
+        s.has_parakeet = true
+        assert !tiny_ears(s) && ears_command(s).program == "ears"
+        press(mut s, .Ears("tinyasr"))
+        assert tiny_ears(s) && s.ears_reset && s.settings_changed
+        press(mut s, .VoiceLanguage("ml"))
+        assert ears_command(s).args[3] == "ml"
+    }
+}

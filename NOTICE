@@ -5,6 +5,10 @@ Parts of this project follow T3 Code (https://github.com/pingdotgg/t3code):
 - markdown.blood takes its text sizes, gaps and colours from T3 Code's chat styles.
 - providers.blood follows T3 Code's commands for one-shot text generation.
 
+ears-tiny/tinyasr/ is TinyASR (https://github.com/dkaraush/tinyasr), unchanged, under the Apache License 2.0,
+in ears-tiny/tinyasr/LICENSE. Its speech models are downloaded when first used, from
+https://huggingface.co/TelegramMessenger/TinyASR, under the same licence.
+
 T3 Code is under the MIT License:
 
 Copyright (c) 2026 T3 Tools Inc.

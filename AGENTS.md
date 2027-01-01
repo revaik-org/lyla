@@ -23,14 +23,14 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 | `pages.blood` | Notes and Journal, laid out like the Lyla phone app |
 | `markdown.blood` | reads Markdown with Blood's `md` and draws it with T3 Code's sizes |
 | `art.blood` | paints the glow and the orb as pictures, because the toolkit has two-colour gradients only |
-| `ears.blood` | talks to the `ears` listening program |
+| `ears.blood` | talks to the listening program: `ears` (Parakeet, Mac only) or `ears-tiny` (TinyASR, every system), as Settings picks |
 | `stay.blood` | the "keep working when the window is closed" switch, which runs `background.sh` |
 | `update.blood` | asks GitHub for the newest release every six hours, and the Update button, which runs `./lyla update` |
 | `ask.blood` | the terminal version: `blood run lyla.ask.main -- "Plan my day"` |
 | `lyla_tests.blood` | the tests |
 | `package.blood` | package, pinned toolchain, capabilities, dependencies and the C and Objective-C sources |
 
-Outside Blood: `ears/` is the Swift listening program, `menu.m` is the menu bar and window place, `pen.m` is the large text box, and `run_loop.c` lets the background mode show notifications. `build.sh` makes the app, `background.sh` registers the background process with launchd, and `lyla` wraps both.
+Outside Blood: `ears/` is the Swift listening program, `ears-tiny/` is the Rust one with TinyASR (`cargo test` there), `menu.m` is the menu bar and window place, `pen.m` is the large text box, and `run_loop.c` lets the background mode show notifications. `build.sh` makes the app, `background.sh` registers the background process with launchd, and `lyla` wraps both.
 
 ## Build and test
 

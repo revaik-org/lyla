@@ -61,6 +61,7 @@ doctor() {
     fi
     if xcode-select -p >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then echo "ok       swift ($(xcode-select -p))"
     else echo "missing  swift: run xcode-select --install, or install Xcode"; broken=1; fi
+    check cargo cargo "optional on a Mac, for TinyASR: install Rust from https://rustup.rs" || true
     check claude claude "install Claude Code from https://claude.com/claude-code and sign in" || true
     check codex codex "optional, install from https://github.com/openai/codex" || true
     check gemini gemini "optional, install the Gemini CLI" || true

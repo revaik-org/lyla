@@ -1,0 +1,21 @@
+[package]
+name = "ears-tiny"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Lyla's hearing with TinyASR, for macOS, Windows and Linux"
+
+[[bin]]
+name = "ears-tiny"
+path = "src/main.rs"
+
+[dependencies]
+tinyasr = { path = "tinyasr" }
+cpal = "0.18"
+flate2 = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

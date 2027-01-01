@@ -1,4 +1,5 @@
-/// Lyla's hearing: the `ears` program holds the microphone and Parakeet, and this talks to it.
+/// Lyla's hearing: a listening program holds the microphone and the speech model, and this talks to it.
+/// `ears` is Parakeet, in Swift, for the Mac. `ears-tiny` is TinyASR, in Rust, for every system. Both write the same lines.
 namespace lyla
 
 /// One line from `ears`. `kind` is ready, level, words, done or error.
@@ -8,17 +9,32 @@ pub struct Heard { pub kind: str, pub text: str = "", pub level: f32 = 0.0 }
 /// The running program, and the part of a line that has arrived so far.
 pub struct Ears { child: std.sys.IoChild, rest: std.bytes.Bytes }
 
-pub fn open_ears() -> Ears needs { std.sys.Process } fails { std.sys.IoError } {
-    Ears { child: std.sys.spawn_io(std.sys.command("ears"), std.sys.SpawnOptions.piped())?, rest: std.bytes.Bytes.new() }
+pub fn open_ears(s: State) -> Ears needs { std.sys.Process } fails { std.sys.IoError } {
+    Ears { child: std.sys.spawn_io(ears_command(s), std.sys.SpawnOptions.piped())?, rest: std.bytes.Bytes.new() }
+}
+
+/// The program that listens, and where TinyASR keeps its model files.
+pub fn ears_command(s: State) -> std.sys.Command {
+    if !tiny_ears(s) { return std.sys.command("ears") }
+    let cmd = std.sys.command("ears-tiny")
+    cmd.args = ["--models", std.path.join(s.dir, "models"), "--lang", if s.settings.voice_language.is_empty() { "en" } else { s.settings.voice_language.clone() }]
+    cmd
 }
 
 /// Passes on a waiting order and takes in what was heard, without waiting for more.
 pub fn hear(mut s: State, move ears: Option<Ears>) -> Option<Ears> needs { std.sys.Process } {
     let order = std.mem.take(mut s.order)
+    if s.ears_reset {
+        s.ears_reset = false
+        drop_ears(move ears)
+        s.awake = false
+        s.hearing = .Off
+        return .None
+    }
     match move ears {
         .None => {
             if order != "start" { return .None }
-            match move try open_ears() {
+            match move try open_ears(s) {
                 .Ok(e) => tell_ears(mut s, move e, order)
                 .Err(e) => {
                     s.hearing = .Off

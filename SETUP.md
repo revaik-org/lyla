@@ -16,7 +16,7 @@ Run `./lyla doctor`. It prints one line per tool, `ok` or `missing` with how to 
 
 ### 2. Xcode command line tools
 
-Swift builds the listening program in `ears/`, and `xcrun actool` and `codesign` come from Xcode.
+Swift builds the listening program in `ears/`, and `xcrun actool` and `codesign` come from Xcode. Rust (`cargo`, from https://rustup.rs) builds the second one, TinyASR, in `ears-tiny/`. Without Rust the app still builds, with Parakeet only.
 
 - Check: `xcode-select -p` prints a folder and `swift --version` works.
 - Fix: run `xcode-select --install`. It opens an installer window, so ask the owner to click through it, then check again.

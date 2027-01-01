@@ -30,6 +30,7 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     s.app = if std.sys.Env.var_non_empty("LYLA_HOME") is .Some(_) { "" } else { std.sys.Env.var_non_empty("LYLA_APP") ?? "" }
     s.stays = stays(s.app)
     s.source = source_of(s.app)
+    s.has_parakeet = !s.app.is_empty() && (try std.sys.Fs.exists(std.path.join(s.app, "Contents/MacOS/ears"))) == .Ok(true)
     s
 }
 
@@ -376,7 +377,7 @@ pub fn main() -> u8 {
         let staying: Option<Thought> = .None
         let voice: Option<Thought> = .None
         // Loads Parakeet now, so the first word is not lost. A failure shows when the owner talks.
-        let ears: Option<Ears> = try open_ears()
+        let ears: Option<Ears> = try open_ears(s)
         let chores = Chores.new(s.dir)
         let sync = Sync.new(mut s)
         let line = Phone.new()

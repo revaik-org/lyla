@@ -19,10 +19,19 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build lyla.main -o "$app/Contents/MacOS/lyla-window" &
 window=$!
 swift build -c release --package-path ears
+# TinyASR is the other choice under Settings, Hearing. Without Rust the app has Parakeet only.
+tiny=
+if command -v cargo >/dev/null 2>&1; then
+    cargo build --release --quiet --manifest-path ears-tiny/Cargo.toml && tiny=ears-tiny/target/release/ears-tiny
+else
+    echo "build.sh: no Rust (cargo), so TinyASR is not built. Install it from https://rustup.rs to have it." >&2
+fi
 wait "$window"
 xcrun actool assets/lyla.icon --compile "$app/Contents/Resources" --app-icon lyla --platform macosx --target-device mac \
     --minimum-deployment-target 15.0 --output-partial-info-plist build/icon.plist --errors >/dev/null
 cp ears/.build/release/ears "$app/Contents/MacOS/ears"
+rm -f "$app/Contents/MacOS/ears-tiny"
+[ -z "$tiny" ] || cp "$tiny" "$app/Contents/MacOS/ears-tiny"
 cp background.sh assets/mascot/*.svg "$app/Contents/Resources/"
 cat > "$app/Contents/MacOS/Lyla" <<EOF
 #!/bin/sh
@@ -57,6 +66,7 @@ set_key NSMicrophoneUsageDescription "Lyla listens when you click her or press S
 id=$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')
 [ -n "$id" ] || echo "build.sh: no Apple Development certificate, so reminders will not show" >&2
 codesign --force --timestamp=none --sign "${id:--}" "$app/Contents/MacOS/ears"
+[ -z "$tiny" ] || codesign --force --timestamp=none --sign "${id:--}" "$app/Contents/MacOS/ears-tiny"
 codesign --force --deep --timestamp=none --sign "${id:--}" "$app"
 if [ "${1:-}" = share ]; then
     ditto -c -k --keepParent "$app" build/share/Lyla.zip

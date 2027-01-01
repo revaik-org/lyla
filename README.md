@@ -24,6 +24,8 @@ Click the orb or press Space, and speak. She answers when you stop talking for t
 
 [Parakeet](https://github.com/FluidInference/FluidAudio) turns your voice into text on this Mac, so no recording leaves it. The text goes to Claude like a typed message. It understands English and 24 other European languages, and no Indian ones. The model is 600 MB and downloads on the first start if it is not on the Mac yet. The first start after each build also takes up to a minute, while macOS prepares the model.
 
+Or pick TinyASR in Settings, under Hearing. [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) also runs on this computer and keeps no recording, and it works on Windows and Linux too. It listens in one language, which you pick there: English, Malayalam, Hindi, Tamil, Spanish, French, German or Arabic, or any of its 75 languages by putting the code in `settings.json` as `voice_language`. The first time, it downloads about 40 MB for the language into `~/Lyla/models`. Building it needs Rust.
+
 In the menu bar, View opens each page with Command 1 to 5, and Settings (Command comma, or the gear) has your account, the phone, the connections and what Lyla remembers. File has New Chat (Shift Command O), Search Chats (Command K), New Note (Command N), New Agent (Shift Command N) and Talk to Lyla (Command L).
 
 ## Chat
@@ -169,6 +171,7 @@ What an agent opens goes to Anthropic. Its reports stay in `news/`, and the newe
 | `art.blood` | paints the orb and the glow behind it |
 | `ears.blood` | talks to the listening program |
 | `ears/` | the listening program, in Swift: the microphone and Parakeet. `ears --file speech.wav` hears a file instead |
+| `ears-tiny/` | the other listening program, in Rust: the microphone and TinyASR, for every system. `ears-tiny/tinyasr/` is TinyASR's own code, unchanged |
 | `main.blood` | the window loop and the background mode |
 | `run_loop.c` | lets the background mode show notifications |
 | `pen.m` | the large text box, a macOS text view, because Blood 0.0.25 has none that wraps on the Mac |

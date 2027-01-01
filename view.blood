@@ -987,6 +987,24 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
         }
         setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this Mac, in files you can read.") { mut v => button(mut v, "show", "Show in Finder", false, .Reveal) }
     }
+    group(mut v, "hearing", "Hearing") { mut v =>
+        let tiny = tiny_ears(s)
+        setting(mut v, "ears", true, "Listening with", if tiny { "TinyASR, on this computer. The first time, it downloads about 40 MB for the language." } else { "Parakeet, on this Mac. It hears the language by itself." }) { mut v =>
+            if s.has_parakeet {
+                v.row("pick", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    choice(mut v, 0, "Parakeet", !tiny, .Ears("parakeet"))
+                    choice(mut v, 1, "TinyASR", tiny, .Ears("tinyasr"))
+                }
+            } else { v.text("name", "TinyASR", keys) }
+        }
+        if tiny {
+            setting(mut v, "language", false, "Language", "TinyASR listens in one language. For another, put its code in settings.json as voice_language.") { mut v =>
+                v.row("pick", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    for i in 0..VOICE_LANGUAGES.len() { choice(mut v, i, VOICE_LANGUAGES[i].1, s.settings.voice_language == VOICE_LANGUAGES[i].0, .VoiceLanguage(VOICE_LANGUAGES[i].0)) }
+                }
+            }
+        }
+    }
     group(mut v, "keys", "Keyboard") { mut v =>
         let all = [("Talk, or send what you said", "Space"), ("Cancel", "Esc"), ("Talk to Lyla while you type", "⌘L"), ("Open a page", "⌘1 to ⌘5"), ("New agent", "⌘N"), ("Settings", "⌘,")]
         for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v => setting(mut v, "key", i == 0, all[i].0, "") { mut v => v.text("keys", all[i].1, keys) } } }
