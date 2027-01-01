@@ -6,6 +6,7 @@
 set -eu
 cd "$(dirname "$0")"
 account=
+source=
 found=
 app=build/Lyla.app
 if [ "${1:-}" = share ]; then
@@ -14,6 +15,8 @@ else
     claude=$(command -v claude) || { echo "build.sh: claude is not on your PATH" >&2; exit 1; }
     found="$(dirname "$claude"):"
     account=${CLAUDE_CONFIG_DIR:+"export CLAUDE_CONFIG_DIR=\"$CLAUDE_CONFIG_DIR\""}
+    # So a copy in Applications still knows which checkout to update. A shared build has none.
+    source="export LYLA_SOURCE=\"$PWD\""
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build lyla.main -o "$app/Contents/MacOS/lyla-window" &
@@ -38,6 +41,7 @@ cat > "$app/Contents/MacOS/Lyla" <<EOF
 here=\$(cd "\$(dirname "\$0")" && pwd)
 export PATH="\$here:$found\$HOME/.t3/bin:\$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 $account
+$source
 # Claude can be somewhere only the login shell knows, such as a Node version manager.
 command -v claude >/dev/null || PATH="\$PATH:\$(/bin/zsh -lic 'printf "\\n%s" "\$PATH"' 2>/dev/null | tail -1)"
 # Without it, claude -p starts before the claude.ai connectors are ready, so the Google agents see no Gmail or Calendar.

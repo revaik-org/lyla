@@ -988,8 +988,10 @@ test "Update pulls only in the folder the app was built from, once at a time" {
         std.sys.Fs.make_dir_all("/code")?
         std.sys.write_text("/code/lyla", "")?
         std.sys.write_text("/code/package.blood", "")?
-        assert source_of("/code/build/Lyla.app") == "/code" && source_of("/code/build/last-good/Lyla.app") == "/code"
-        assert source_of("/Applications/Lyla.app") == "" && source_of("") == ""
+        assert source_of("/code/build/Lyla.app", "") == "/code" && source_of("/code/build/last-good/Lyla.app", "") == "/code"
+        assert source_of("/Applications/Lyla.app", "") == "" && source_of("", "/code") == ""
+        // A copy remembers the checkout it was built in, if that is still one.
+        assert source_of("/Applications/Lyla.app", "/code") == "/code" && source_of("/Applications/Lyla.app", "/gone") == ""
         let s = load("/l", "2026-12-28")?
         press(mut s, .Update)
         assert !s.update_want
@@ -1026,8 +1028,12 @@ test "TinyASR listens when it is picked or when Parakeet is not built, in the ch
 test "each system reads aloud, updates and restarts with its own programs" {
     assert voice_command("mac").program == "/usr/bin/say" && voice_command("linux").args == ["--stdin"]
     assert voice_command("windows").program == "powershell"
-    assert update_command("windows", "C:/code").args[4] == std.path.join("C:/code", "lyla.ps1")
-    assert update_command("linux", "/code").program == "/bin/sh" && update_command("mac", "/code").args[0] == "-lic"
+    assert update_command("windows", "C:/code", "").args[4] == std.path.join("C:/code", "lyla.ps1")
+    assert update_command("linux", "/code", "").program == "/bin/sh" && update_command("mac", "/code", "").args[0] == "-lic"
+    // A copy outside the checkout gets the new build in its place.
+    let mac = update_command("mac", "/code", "/Users/me/Applications/Lyla.app")
+    assert mac.args[1].contains("ditto \"$$1/build/Lyla.app\" \"$$2.new\"") && mac.args[3] == "/code" && mac.args[4] == "/Users/me/Applications/Lyla.app"
+    assert update_command("linux", "/code", "/opt/lyla").args[1].contains("cp -R \"$$1/build/lyla\"")
 }
 
 test "outside the Mac, the text box is Blood's own field and Return sends" {

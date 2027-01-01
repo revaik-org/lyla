@@ -13,8 +13,13 @@ cp ears-tiny/target/release/ears-tiny "$out/ears-tiny"
 cp assets/pictures/*.rgba "$out/pictures/"
 cp assets/icon.svg "$out/lyla.svg"
 # Lyla finds ears-tiny, claude and t3 on PATH, so the folder and the usual places go first.
-cat > "$out/lyla-app" <<'EOF'
+cat > "$out/lyla-app" <<EOF
 #!/bin/sh
+# The checkout it was built in, so a copy elsewhere can still update.
+LYLA_SOURCE="$PWD"
+export LYLA_SOURCE
+EOF
+cat >> "$out/lyla-app" <<'EOF'
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="$here:$HOME/.t3/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 LYLA_APP=$here

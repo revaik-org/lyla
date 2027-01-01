@@ -40,18 +40,23 @@ pub fn newer(a: str, b: str) -> bool {
     false
 }
 
-/// The checkout the app was built from: `build/Lyla.app` or `build/last-good/Lyla.app` inside it.
-/// Empty when the app was copied somewhere else, because then there is nothing to pull.
-pub fn source_of(app: str) -> str needs { std.sys.Fs } {
+/// The checkout the app was built from: `build/Lyla.app` or `build/last-good/Lyla.app` inside it, or else
+/// `built`, the folder the build wrote into the app, so a copy in Applications can still update.
+/// Empty when neither is a checkout any more, because then there is nothing to pull.
+pub fn source_of(app: str, built: str) -> str needs { std.sys.Fs } {
     if app.is_empty() { return "" }
-    let dir = std.path.parent(app) ?? return ""
+    let dir = std.path.parent(app) ?? ""
     for _ in 0..3 {
-        dir = std.path.parent(dir) ?? return ""
-        let script: Option<bool> = try std.sys.Fs.exists(std.path.join(dir, "lyla"))
-        let package: Option<bool> = try std.sys.Fs.exists(std.path.join(dir, "package.blood"))
-        if script == .Some(true) && package == .Some(true) { return dir.clone() }
+        let up = std.path.parent(dir) ?? ""
+        if up.is_empty() || up == dir { break }
+        dir = up
+        if checkout(dir) { return dir.clone() }
     }
-    ""
+    if !built.is_empty() && checkout(built) { built.clone() } else { "" }
+}
+
+priv fn checkout(dir: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.exists(std.path.join(dir, "lyla"))) == .Ok(true) && (try std.sys.Fs.exists(std.path.join(dir, "package.blood"))) == .Ok(true)
 }
 
 /// Looks for a release when it is time, runs the update that was asked for, or takes in the answer.
@@ -88,7 +93,7 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
             if s.update_want && !s.source.is_empty() {
                 s.update_want = false
                 // A login shell, because the app does not see the PATH where Blood and Swift are.
-                let cmd = update_command(s.system, s.source)
+                let cmd = update_command(s.system, s.source, s.app)
                 match move try run_child(cmd, "", UPDATE_NS) {
                     .Ok(t) => { u.doing = .Updating; drop_thought(std.mem.replace(mut u.going, .Some(move t))); s.updating = true; s.update_says = "Updating. This takes a few minutes." }
                     .Err(e) => s.update_says = "I could not start the update: ${e.kind.message()}"
@@ -104,7 +109,9 @@ pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Cl
 }
 
 /// `./lyla update` in the checkout, through a shell that knows where Blood, Swift and Rust are.
-pub fn update_command(system: str, source: str) -> std.sys.Command {
+/// When `app` is a copy outside the checkout, the new build then takes its place, so Restart opens it.
+pub fn update_command(system: str, source: str, app: str) -> std.sys.Command {
+    // shortcut: on Windows a copy outside the checkout is not replaced, add it to lyla.ps1 if people copy the folder.
     if system == "windows" {
         let cmd = std.sys.command("powershell")
         cmd.args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(source, "lyla.ps1"), "update"]
@@ -112,7 +119,11 @@ pub fn update_command(system: str, source: str) -> std.sys.Command {
     }
     // A login shell, because the app does not see the PATH where the tools are.
     let cmd = std.sys.command(if system == "mac" { "/bin/zsh" } else { "/bin/sh" })
-    cmd.args = [if system == "mac" { "-lic" } else { "-lc" }, "cd \"$$1\" && ./lyla update", "sh", source.clone()]
+    let built = if system == "mac" { "build/Lyla.app" } else { "build/lyla" }
+    let copy = if system == "mac" { "ditto" } else { "cp -R" }
+    // The copy is made beside it first, so a failed copy leaves the old app whole.
+    let swap = "if [ -n \"$$2\" ] && ! [ \"$$2\" -ef \"$$1/$built\" ]; then rm -rf \"$$2.new\" && $copy \"$$1/$built\" \"$$2.new\" && rm -rf \"$$2\" && mv \"$$2.new\" \"$$2\"; fi"
+    cmd.args = [if system == "mac" { "-lic" } else { "-lc" }, "cd \"$$1\" && ./lyla update && $swap", "sh", source.clone(), app.clone()]
     cmd
 }
 

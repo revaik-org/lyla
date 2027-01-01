@@ -41,7 +41,7 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     s.app = if std.sys.Env.var_non_empty("LYLA_HOME") is .Some(_) { "" } else { std.sys.Env.var_non_empty("LYLA_APP") ?? "" }
     s.stays = stays(s.app)
     s.system = system()
-    s.source = source_of(s.app)
+    s.source = source_of(s.app, std.sys.Env.var_non_empty("LYLA_SOURCE") ?? "")
     s.claude_homes = claude_homes(user())
     s.claude_home = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? std.path.join(user(), ".claude")
     s.has_parakeet = !s.app.is_empty() && (try std.sys.Fs.exists(std.path.join(s.app, "Contents/MacOS/ears"))) == .Ok(true)

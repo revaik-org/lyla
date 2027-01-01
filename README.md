@@ -125,7 +125,7 @@ To ask one question from the terminal, use `blood run lyla.ask.main -- "What sho
 
 While her window is open, Lyla asks GitHub for the newest release when she starts and every six hours after that. When there is a new one, she sends a notification, and Settings, under General, shows "Update to" and the version. "Update now" is there at other times too.
 
-The button runs `./lyla update` in the folder the app was built from. That pulls the branch the folder is on, builds, and puts the last good build back if the build fails. When it is done, press Restart. If the app was copied out of that folder, the button is not there. Run `./lyla update` in the folder instead.
+The button runs `./lyla update` in the folder the app was built from. That pulls the branch the folder is on, builds, and puts the last good build back if the build fails. When it is done, press Restart. The app remembers that folder, so a copy in Applications updates too: the new build takes the copy's place. If the folder was moved or deleted, the button is not there. Run `./lyla update` in the folder instead, and copy the new build again.
 
 ## Give her to someone else
 
