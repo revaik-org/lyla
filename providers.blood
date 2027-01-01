@@ -5,8 +5,29 @@
 namespace lyla
 
 /// What thinks for one part of Lyla. An empty model is the program's own default.
+/// `home` is the Claude Code account folder, given to Claude as CLAUDE_CONFIG_DIR. Empty is the one Lyla started with.
 @derive(std.Json, Eq, Show)
-pub struct Brain { pub provider: str = "claude", pub model: str = "" }
+pub struct Brain { pub provider: str = "claude", pub model: str = "", pub home: str = "" }
+
+/// A folder Claude Code keeps one account in, like the home path of a Claude instance in T3 Code.
+@derive(Eq, Show)
+pub struct ClaudeHome { pub name: str, pub path: str }
+
+/// Every `.claude*` folder in `user` that holds a `.claude.json`, so each Claude account on this computer is a choice.
+pub fn claude_homes(user: str) -> Vec<ClaudeHome> needs { std.sys.Fs } {
+    let out: Vec<ClaudeHome> = []
+    let entries = match try std.sys.Fs.list(user) { .Ok(e) => e, .Err(_) => return out }
+    for e in entries {
+        if !e.name.starts_with(".claude") { continue }
+        let path = std.path.join(user, e.name)
+        if (try std.sys.Fs.exists(std.path.join(path, ".claude.json"))) != .Ok(true) { continue }
+        let rest = std.text.strip_prefix(e.name, ".claude") ?? ""
+        let word = if rest.is_empty() { "" } else { rest[1..rest.len()].clone() }
+        out.push(ClaudeHome { name: if word.is_empty() { "Claude" } else { "Claude $word" }, path: move path })
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
 
 pub struct Provider {
     pub id: str
@@ -64,8 +85,13 @@ esac
 pub fn asking(b: Brain, tools: Vec<str>, schema: str, system: str, prompt: str) -> (std.sys.Command, str) {
     let p = provider_of(b.provider)
     if p.id == "claude" {
-        let cmd = std.sys.command("claude")
-        cmd.args = ["-p", "--no-session-persistence", "--model", if b.model.is_empty() { "sonnet" } else { b.model.clone() }, "--output-format", "json", "--system-prompt", system.clone()]
+        // Blood can only replace a child's whole environment, so env sets the one variable.
+        let cmd = std.sys.command(if b.home.is_empty() { "claude" } else { "env" })
+        if !b.home.is_empty() {
+            // The usual folder is Claude's default only when the variable is unset: its sign-in is stored under that.
+            cmd.args = if b.home.ends_with("/.claude") || b.home.ends_with("\\.claude") { ["-u", "CLAUDE_CONFIG_DIR", "claude"] } else { ["CLAUDE_CONFIG_DIR=${b.home}", "claude"] }
+        }
+        for a in ["-p", "--no-session-persistence", "--model", if b.model.is_empty() { "sonnet" } else { b.model.clone() }, "--output-format", "json", "--system-prompt", system.clone()] { cmd.args.push(a.clone()) }
         for a in tools { cmd.args.push(a.clone()) }
         cmd.args.push("--json-schema")
         cmd.args.push(schema.clone())
@@ -111,7 +137,8 @@ pub fn json_object(text: str) -> Option<str> {
 pub fn chat_brain(s: Settings) -> Brain { s.chat.clone() }
 
 /// What runs agent `a`. One on the web or in Google uses Claude, the only program that can be kept to that one source.
+/// It keeps the Claude account picked for the agents, or else the chat's.
 pub fn agent_brain(s: Settings, a: Agent) -> Brain {
     if a.source == "you" || s.agents.provider == "claude" { return s.agents.clone() }
-    Brain {}
+    Brain { home: if !s.agents.home.is_empty() { s.agents.home.clone() } else if s.chat.provider == "claude" { s.chat.home.clone() } else { "" } }
 }

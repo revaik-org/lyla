@@ -2,8 +2,12 @@
 namespace lyla
 
 pub fn home() -> str needs { std.sys.Env } {
-    let user = std.sys.Env.var_non_empty("HOME") ?? std.sys.Env.var_non_empty("USERPROFILE") ?? "."
-    std.sys.Env.var_non_empty("LYLA_HOME") ?? std.path.join(user, "Lyla")
+    std.sys.Env.var_non_empty("LYLA_HOME") ?? std.path.join(user(), "Lyla")
+}
+
+/// The owner's own folder.
+pub fn user() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("HOME") ?? std.sys.Env.var_non_empty("USERPROFILE") ?? "."
 }
 
 /// "mac", "windows" or "linux".
@@ -38,6 +42,8 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     s.stays = stays(s.app)
     s.system = system()
     s.source = source_of(s.app)
+    s.claude_homes = claude_homes(user())
+    s.claude_home = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? std.path.join(user(), ".claude")
     s.has_parakeet = !s.app.is_empty() && (try std.sys.Fs.exists(std.path.join(s.app, "Contents/MacOS/ears"))) == .Ok(true)
     s
 }

@@ -1054,19 +1054,25 @@ priv fn phone_line(s: State) -> str {
 
 /// Which program and model think for the chat, and for the agents that look at what Lyla keeps.
 priv fn models(s: State, mut v: ui.View<Msg>) {
-    pick_brain(mut v, "chat", "Chat and Talk", s.settings.chat, true)
-    pick_brain(mut v, "agents", "Agents that look at what Lyla keeps", s.settings.agents, false)
+    pick_brain(mut v, s, "chat", "Chat and Talk", s.settings.chat, true)
+    pick_brain(mut v, s, "agents", "Agents that look at what Lyla keeps", s.settings.agents, false)
     let muted = v.style(words(13.0, MUTED))
-    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source. Each program needs its own command line tool, installed and signed in on this computer. ./lyla doctor lists them.", .Fill, .Hug, muted)
+    v.text_box("web", "Agents on the web or in your Google account always use Claude, the only program that can be kept to that one source, with the Claude account picked for the agents, or else the chat's. Each Claude account is a folder like ~/.claude-work that Claude Code signs in to, as in T3 Code. Each program needs its own command line tool, installed and signed in on this computer. ./lyla doctor lists them.", .Fill, .Hug, muted)
 }
 
-priv fn pick_brain(mut v: ui.View<Msg>, key: str, heading: str, b: Brain, chat: bool) {
+priv fn pick_brain(mut v: ui.View<Msg>, s: State, key: str, heading: str, b: Brain, chat: bool) {
     let all = providers()
     let p = provider_of(b.provider)
     let note = if p.quiet { "${p.name} thinks with every tool turned off." } else { "${p.name} is asked for the answer's shape in words, and may look things up on the web while it thinks." }
     part(mut v, key, heading, note) { mut v =>
         v.row("program", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-            for i in 0..all.len() { choice(mut v, i, all[i].name, p.id == all[i].id, if chat { .ChatWith(all[i].id.clone()) } else { .AgentsWith(all[i].id.clone()) }) }
+            // With more than one Claude account, each is its own choice, like T3 Code's Claude instances.
+            let homes = if s.claude_homes.len() > 1 { s.claude_homes.clone() } else { [] }
+            let now = if b.home.is_empty() { s.claude_home.clone() } else { b.home.clone() }
+            for i in 0..homes.len() { choice(mut v, 100 + i, homes[i].name, p.id == "claude" && homes[i].path == now, if chat { .ChatClaude(homes[i].path.clone()) } else { .AgentsClaude(homes[i].path.clone()) }) }
+            for i in 0..all.len() {
+                if homes.is_empty() || all[i].id != "claude" { choice(mut v, i, all[i].name, p.id == all[i].id, if chat { .ChatWith(all[i].id.clone()) } else { .AgentsWith(all[i].id.clone()) }) }
+            }
         }
         v.row("model", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
             choice(mut v, 0, "Its default", b.model.is_empty(), if chat { .ChatModel("") } else { .AgentsModel("") })

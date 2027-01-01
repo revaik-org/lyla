@@ -935,6 +935,26 @@ test "each program gets its own command, and what it prints reads like Claude's"
     assert agent_brain(set, Agent { name: "R", ask: "", source: "web" }).provider == "claude" && agent_brain(set, Agent { name: "P", ask: "", source: "you" }).provider == "codex"
 }
 
+test "each Claude account folder is a choice, and Claude runs with the one picked" {
+    provide { std.sys.MemFs } {
+        for d in [".claude", ".claude-work", ".claude-personal", ".claude-flow", ".codex"] { std.sys.Fs.make_dir_all("/h/$d")? }
+        for d in [".claude", ".claude-work", ".claude-personal"] { std.sys.write_text("/h/$d/.claude.json", "{}")? }
+        let homes = claude_homes("/h")
+        assert homes.len() == 3 && homes[0].name == "Claude" && homes[1] == ClaudeHome { name: "Claude personal", path: "/h/.claude-personal" } && homes[2].name == "Claude work"
+        assert claude_homes("/missing").is_empty()
+    }
+    let (work, _) = asking(Brain { home: "/h/.claude-work" }, [], "{}", "", "Hi")
+    assert work.program == "env" && work.args[0] == "CLAUDE_CONFIG_DIR=/h/.claude-work" && work.args[1] == "claude" && work.args.contains("--json-schema")
+    let (usual, _) = asking(Brain { home: "/h/.claude" }, [], "{}", "", "Hi")
+    assert usual.args[0] == "-u" && usual.args[2] == "claude"
+    assert asking(Brain {}, [], "{}", "", "Hi").0.program == "claude"
+    assert on_claude(Brain { provider: "codex", model: "gpt-6.3-astra" }, "/h/.claude-work") == Brain { home: "/h/.claude-work" }
+    assert on_claude(Brain { model: "claude-opus-5-6" }, "/h/.claude").model == "claude-opus-5-6"
+    // An agent on the web keeps the agents' Claude account.
+    let set = Settings { agents: Brain { provider: "codex", home: "/h/.claude-work" } }
+    assert agent_brain(set, Agent { name: "R", ask: "", source: "web" }) == Brain { home: "/h/.claude-work" }
+}
+
 test "the first talk ends when Lyla says so, and someone she remembers has met her" {
     provide { std.sys.MemFs } {
         let s = load("/l", "2026-12-28")?
