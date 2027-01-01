@@ -25,6 +25,7 @@ Everything in `*.blood` is in `namespace lyla`, so `main.blood` is `lyla.main`.
 | `art.blood` | paints the glow and the orb as pictures, because the toolkit has two-colour gradients only |
 | `ears.blood` | talks to the `ears` listening program |
 | `stay.blood` | the "keep working when the window is closed" switch, which runs `background.sh` |
+| `update.blood` | asks GitHub for the newest release every six hours, and the Update button, which runs `./lyla update` |
 | `ask.blood` | the terminal version: `blood run lyla.ask.main -- "Plan my day"` |
 | `lyla_tests.blood` | the tests |
 | `package.blood` | package, pinned toolchain, capabilities, dependencies and the C and Objective-C sources |

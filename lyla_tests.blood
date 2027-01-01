@@ -952,3 +952,34 @@ test "the first talk ends when Lyla says so, and someone she remembers has met h
 test "an answer read aloud has no Markdown, links or code" {
     assert aloud("## Today\n\n**Call** [Sam](https://example.com/sam) at `10`.\n```\ncode\n```\n| a | b |\nDone.") == "Today\n\nCall Sam at 10.\nDone."
 }
+
+test "a release is newer only when a part of its number is larger" {
+    assert newer("0.1.2", "0.1.1") && newer("v0.2.0", "0.1.9") && newer("1.0", "0.9.9") && newer("0.10.0", "0.9.0")
+    assert !newer("0.1.1", "0.1.1") && !newer("v0.1.1", "0.1.1") && !newer("0.1.0", "0.1.1") && !newer("", "0.1.1")
+}
+
+test "Update pulls only in the folder the app was built from, once at a time" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/code")?
+        std.sys.write_text("/code/lyla", "")?
+        std.sys.write_text("/code/package.blood", "")?
+        assert source_of("/code/build/Lyla.app") == "/code" && source_of("/code/build/last-good/Lyla.app") == "/code"
+        assert source_of("/Applications/Lyla.app") == "" && source_of("") == ""
+        let s = load("/l", "2026-12-28")?
+        press(mut s, .Update)
+        assert !s.update_want
+        s.source = "/code"
+        press(mut s, .Update)
+        assert s.update_want
+        s.update_want = false
+        s.updating = true
+        press(mut s, .Update)
+        assert !s.update_want
+        press(mut s, .Restart)
+        assert !s.restart
+        s.updating = false
+        s.updated = true
+        press(mut s, .Restart)
+        assert s.restart
+    }
+}

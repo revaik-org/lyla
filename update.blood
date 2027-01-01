@@ -1,0 +1,119 @@
+/// Keeps Lyla up to date. Every six hours the window asks GitHub for the newest release, and the
+/// Update button in Settings runs `./lyla update` in the folder the app was built from.
+namespace lyla
+
+priv const RELEASES: str = "https://api.github.com/repos/revaik-org/lyla/releases/latest"
+priv const LOOK_EVERY_NS: u64 = 21_600_000_000_000
+priv const RELEASE_NS: u64 = 30_000_000_000
+// A build from scratch takes a few minutes, with Swift's packages fetched the first time.
+priv const UPDATE_NS: u64 = 1_200_000_000_000
+
+@derive(std.Json)
+priv struct Release { tag_name: str }
+
+@derive(Copy)
+priv enum UpdateJob { Looking, Updating }
+
+pub struct Updates { going: Option<Thought>, doing: UpdateJob, next: u64 }
+
+pub fn Updates.new() -> Updates { Updates { going: .None, doing: .Looking, next: 0 } }
+
+pub fn Updates.stop(move u: Updates) needs { std.sys.Process } {
+    let Updates { going, .. } = move u
+    drop_thought(move going)
+}
+
+/// A version without its leading "v".
+priv fn bare(v: str) -> str { std.text.strip_prefix(v.trim(), "v") ?? v.trim() }
+
+/// Whether version `a` comes after `b`. Both are like "0.1.2", with or without a leading "v".
+pub fn newer(a: str, b: str) -> bool {
+    let x = std.text.split(bare(a), ".")
+    let y = std.text.split(bare(b), ".")
+    let i = 0u64
+    while i < x.len() || i < y.len() {
+        let p = if i < x.len() { std.text.parse_u64(x[i]) ?? 0 } else { 0 }
+        let q = if i < y.len() { std.text.parse_u64(y[i]) ?? 0 } else { 0 }
+        if p != q { return p > q }
+        i += 1
+    }
+    false
+}
+
+/// The checkout the app was built from: `build/Lyla.app` or `build/last-good/Lyla.app` inside it.
+/// Empty when the app was copied somewhere else, because then there is nothing to pull.
+pub fn source_of(app: str) -> str needs { std.sys.Fs } {
+    if app.is_empty() { return "" }
+    let dir = std.path.parent(app) ?? return ""
+    for _ in 0..3 {
+        dir = std.path.parent(dir) ?? return ""
+        let script: Option<bool> = try std.sys.Fs.exists(std.path.join(dir, "lyla"))
+        let package: Option<bool> = try std.sys.Fs.exists(std.path.join(dir, "package.blood"))
+        if script == .Some(true) && package == .Some(true) { return dir.clone() }
+    }
+    ""
+}
+
+/// Looks for a release when it is time, runs the update that was asked for, or takes in the answer.
+pub fn keep_up(mut u: Updates, mut s: State) needs { std.sys.Process, std.sys.Clock, ui.desktop.Host } {
+    match move std.mem.replace(mut u.going, .None) {
+        .Some(t) => match check(move t) {
+            .Thinking { thought } => drop_thought(std.mem.replace(mut u.going, .Some(move thought)))
+            .Done { out, err } => match u.doing {
+                .Looking => {
+                    // A failed look says nothing. It tries again next time.
+                    if (try std.json.decode<Release>(out)) is .Ok(r) {
+                        let tag = bare(r.tag_name)
+                        if newer(tag, VERSION) && tag != s.newest && !s.updated {
+                            // Without a notification the news still shows in Settings.
+                            if (try tell("Lyla $tag is out", if s.source.is_empty() { "Pull it in the folder Lyla was built from." } else { "Update it in Settings, under General." })) is .Err(_) {}
+                        }
+                        s.newest = tag
+                    }
+                }
+                .Updating => {
+                    s.updating = false
+                    if out.contains("lyla: built ") {
+                        s.updated = true
+                        s.update_says = "Updated. Restart Lyla to use the new version."
+                    } else {
+                        let why = if err.trim().is_empty() { out.trim() } else { err.trim() }
+                        let last = std.text.split(why, "\n")
+                        s.update_says = if last.is_empty() || why.is_empty() { "The update did not finish." } else { "The update did not finish: ${last[last.len() - 1]}" }
+                    }
+                }
+            }
+        }
+        .None => {
+            if s.update_want && !s.source.is_empty() {
+                s.update_want = false
+                // A login shell, because the app does not see the PATH where Blood and Swift are.
+                let cmd = std.sys.command("/bin/zsh")
+                cmd.args = ["-lic", "cd \"$$1\" && ./lyla update", "zsh", s.source.clone()]
+                match move try run_child(cmd, "", UPDATE_NS) {
+                    .Ok(t) => { u.doing = .Updating; drop_thought(std.mem.replace(mut u.going, .Some(move t))); s.updating = true; s.update_says = "Updating. This takes a few minutes." }
+                    .Err(e) => s.update_says = "I could not start the update: ${e.kind.message()}"
+                }
+            } else if std.sys.Clock.now() >= u.next {
+                u.next = std.sys.Clock.now() + LOOK_EVERY_NS
+                let cmd = std.sys.command("/usr/bin/curl")
+                cmd.args = ["-fsSL", "-m", "20", "-H", "Accept: application/vnd.github+json", RELEASES]
+                if (try run_child(cmd, "", RELEASE_NS)) is .Ok(t) { u.doing = .Looking; drop_thought(std.mem.replace(mut u.going, .Some(move t))) }
+            }
+        }
+    }
+}
+
+/// Opens the app again once this process has ended, so the new build starts with the lock free.
+pub fn relaunch(app: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.3; done; exec /usr/bin/open \"$$2\"", "sh", "${std.sys.Process.pid()}", app.clone()]
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    match move try std.sys.spawn_io(cmd, opts) {
+        .Ok(child) => match move std.sys.IoChild.detach(move child) {
+            .Ok(_) => true
+            .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child); false }
+        }
+        .Err(_) => false
+    }
+}

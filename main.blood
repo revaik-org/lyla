@@ -29,6 +29,7 @@ pub fn open() -> State needs { std.sys.Env, std.sys.Clock, std.sys.Fs } fails { 
     // The one in the background always works in the usual folder, so a test cannot switch it.
     s.app = if std.sys.Env.var_non_empty("LYLA_HOME") is .Some(_) { "" } else { std.sys.Env.var_non_empty("LYLA_APP") ?? "" }
     s.stays = stays(s.app)
+    s.source = source_of(s.app)
     s
 }
 
@@ -380,6 +381,7 @@ pub fn main() -> u8 {
         let sync = Sync.new(mut s)
         let line = Phone.new()
         let hands = Work.new()
+        let updates = Updates.new()
         let copied_at = 0u64
         let shown = Shown {}
         let wakes = 0u64
@@ -399,6 +401,13 @@ pub fn main() -> u8 {
             pair(mut sync, mut s)
             phone(mut line, sync, mut s)
             work(mut hands, mut s)
+            let was = (s.newest.clone(), s.update_says.clone(), s.updating)
+            keep_up(mut updates, mut s)
+            if s.newest != was.0 || s.update_says != was.1 || s.updating != was.2 { r.invalidate_all() }
+            if s.restart {
+                s.restart = false
+                if relaunch(s.app) { r.request_quit() } else { s.error = "I could not open Lyla again. Quit it and open it yourself." }
+            }
             if live || s.busy != before.0 || s.time != before.1 || s.error != before.2 || s.server_says != before.3 || s.server_busy != before.4 || s.phone_says != before.5 || open_threads(s) != before.6 || s.looked != before.7 || s.awake != before.8 || s.staying != before.9 { r.invalidate_all() }
             if !s.copy.is_empty() {
                 let text = std.mem.take(mut s.copy)
@@ -425,6 +434,7 @@ pub fn main() -> u8 {
         Sync.stop(move sync)
         Phone.stop(move line)
         Work.stop(move hands)
+        Updates.stop(move updates)
         Chores.stop(move chores)
         0
     }

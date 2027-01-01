@@ -959,6 +959,15 @@ priv fn standing(mut v: ui.View<Msg>, good: bool, text: str) {
     v.text("state", text, st)
 }
 
+/// What the Updates row says: how the last update went, or which version is the newest.
+priv fn update_note(s: State) -> str {
+    if !s.update_says.is_empty() { s.update_says.clone() }
+    else if s.source.is_empty() { "You have $VERSION. This copy is not in the folder it was built from, so run ./lyla update there." }
+    else if newer(s.newest, VERSION) { "Lyla ${s.newest} is out. You have $VERSION." }
+    else if s.newest.is_empty() { "You have $VERSION. Lyla asks GitHub for a new release every six hours." }
+    else { "You have $VERSION, the newest release. Lyla asks GitHub again every six hours." }
+}
+
 priv fn general(s: State, mut v: ui.View<Msg>) {
     let keys = v.style(words(13.0, MUTED))
     group(mut v, "app", "") { mut v =>
@@ -969,6 +978,13 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
         }
         setting(mut v, "voice", s.app.is_empty(), "Voice", "Parakeet turns your voice into text on this Mac, so no recording leaves it.") { mut v => standing(mut v, s.awake, if s.awake { "Ready" } else { "Not ready yet" }) }
         setting(mut v, "speak", false, "Answer out loud", "When you talk to Lyla, she reads her answer aloud in the Mac's voice. Escape stops her.") { mut v => toggle(mut v, "Answer out loud", s.settings.speak, .Speak) }
+        setting(mut v, "update", false, "Updates", update_note(s)) { mut v =>
+            if s.updated { button(mut v, "restart", "Restart", true, .Restart) }
+            else if !s.source.is_empty() {
+                let fresh = newer(s.newest, VERSION)
+                button(mut v, "update", if s.updating { "Updating" } else if fresh { "Update to ${s.newest}" } else { "Update now" }, fresh && !s.updating, .Update)
+            }
+        }
         setting(mut v, "files", false, "Your files", "Everything Lyla keeps is on this Mac, in files you can read.") { mut v => button(mut v, "show", "Show in Finder", false, .Reveal) }
     }
     group(mut v, "keys", "Keyboard") { mut v =>

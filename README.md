@@ -91,6 +91,12 @@ With that on, the window takes about three seconds longer to open, because the o
 
 To ask one question from the terminal, use `blood run lyla.ask.main -- "What should I shoot next?"`. Close the window first, because an open window does not notice messages added from outside.
 
+## Updates
+
+While her window is open, Lyla asks GitHub for the newest release when she starts and every six hours after that. When there is a new one, she sends a notification, and Settings, under General, shows "Update to" and the version. "Update now" is there at other times too.
+
+The button runs `./lyla update` in the folder the app was built from. That pulls the branch the folder is on, builds, and puts the last good build back if the build fails. When it is done, press Restart. If the app was copied out of that folder, the button is not there. Run `./lyla update` in the folder instead.
+
 ## Give her to someone else
 
 ```sh
@@ -168,6 +174,7 @@ What an agent opens goes to Anthropic. Its reports stay in `news/`, and the newe
 | `pen.m` | the large text box, a macOS text view, because Blood 0.0.25 has none that wraps on the Mac |
 | `menu.m` | the items in the menu bar, the window's place and the logo |
 | `stay.blood` | switches working with the window closed on and off |
+| `update.blood` | looks for new releases and runs the update |
 | `assets/lyla.icon` | the app icon, a copy of the one in the Lyla phone app |
 | `ask.blood` | the terminal version |
 
