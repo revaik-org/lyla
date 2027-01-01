@@ -154,7 +154,7 @@ pub fn phone(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Cl
 }
 
 priv fn beat(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    if !s.settings.phone || !s.pa.on || y.token.is_empty() { s.phone_says = ""; return }
+    if !s.settings.phone || !s.server.on || y.token.is_empty() { s.phone_says = ""; return }
     let told = answers(s, p.open)
     let now = std.sys.Clock.now()
     // A new answer goes out at once, and the same one again only in turn.
@@ -166,7 +166,7 @@ priv fn beat(mut p: Phone, y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Cl
     let alerts = waiting_alerts(s.dir)?
     p.alerts = alerts.len()
     let b = Beat { name: s.mac.clone(), thinking: s.busy || s.ask, status: if p.sending == p.sent { .None } else { .Some(move status) }, answers: move told, alerts: move alerts }
-    drop_thought(std.mem.replace(mut p.going, .Some(call(ask_pa(y.at, y.token, "POST /api/laura/mac", .Some(std.json.encode(b))))?)))
+    drop_thought(std.mem.replace(mut p.going, .Some(call(ask_server(y.at, y.token, "POST /api/laura/mac", .Some(std.json.encode(b))))?)))
 }
 
 priv fn came_back(mut p: Phone, mut s: State, out: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.json.Bad } {

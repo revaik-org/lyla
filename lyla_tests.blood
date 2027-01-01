@@ -167,7 +167,7 @@ priv fn press(mut s: State, move m: Msg) { let c = ui.Cmds.new<Msg>(); on(mut s,
 test "the menu bar opens pages, settings and a new agent" {
     let s = at("2026-12-28")
     s.agents = starters()
-    s.pa.at = "https://pa.example"
+    s.server.at = "https://server.example"
     for item in 0..13 {
         let .Some(msg) = chosen(s, item.to_i32()) else { fail std.NotFound {} }
         press(mut s, move msg)
@@ -179,7 +179,7 @@ test "the menu bar opens pages, settings and a new agent" {
         if item == 11 { assert s.narrow }
         if item == 12 { assert s.tab == NOTES && s.sheet is .Some(_) && s.focus }
     }
-    assert s.link == "https://pa.example" && chosen(s, 13) is .None && chosen(s, -1) is .None
+    assert s.link == "https://server.example" && chosen(s, 13) is .None && chosen(s, -1) is .None
 }
 
 test "the settings open from the dock, and a fact goes after the second click" {
@@ -597,22 +597,22 @@ test "to-dos changed here and on the server come together, and nothing doubles" 
     assert same == there.slice(3, 5) && none.is_empty()
 }
 
-priv fn pa_note(id: str, title: str, body: str, file: str) -> PaNote { PaNote { id: id.clone(), title: title.clone(), body: body.clone(), file: file.clone() } }
+priv fn server_note(id: str, title: str, body: str, file: str) -> PaNote { PaNote { id: id.clone(), title: title.clone(), body: body.clone(), file: file.clone() } }
 
 test "notes keep the newer side, and a clash loses nothing" {
-    let base: Vec<PaNote> = [pa_note("a", "Same", "1", "Same"), pa_note("b", "Here", "1", "Here"), pa_note("c", "There", "1", "There"), pa_note("d", "Both", "1", "Both"), pa_note("e", "Deleted", "1", "Deleted"), pa_note("f", "Emptied", "1", "Emptied"), pa_note("g", "Name", "1", "Name")]
+    let base: Vec<PaNote> = [server_note("a", "Same", "1", "Same"), server_note("b", "Here", "1", "Here"), server_note("c", "There", "1", "There"), server_note("d", "Both", "1", "Both"), server_note("e", "Deleted", "1", "Deleted"), server_note("f", "Emptied", "1", "Emptied"), server_note("g", "Name", "1", "Name")]
     let files: Vec<Note> = []
     for (name, text) in [("Same", "1\n"), ("Here", "2\n"), ("There", "1\n"), ("Both", "2\n"), ("Deleted", "1\n"), ("Emptied", "\n"), ("Name", "1\n"), ("Only here", "x\n"), ("ideas", "mine\n"), ("Twin", "t\n")] { files.push(Note { title: name.clone(), text: text.clone() }) }
     let there: Vec<PaNote> = [
-        pa_note("a", "Same", "1", ""), PaNote { place: .Some("Kochi"), lat: .Some(9.93), lng: .Some(76.26), ..pa_note("b", "Here", "1", "") }, pa_note("c", "There", "3", ""), pa_note("d", "Both", "3", "")
-        pa_note("f", "Emptied", "1", ""), pa_note("g", "New: name", "1", ""), pa_note("h", "Ideas", "theirs", ""), pa_note("i", "", "no title", ""), pa_note("j", "", "none either", ""), pa_note("k", "Twin", "t", "")
+        server_note("a", "Same", "1", ""), PaNote { place: .Some("Kochi"), lat: .Some(9.93), lng: .Some(76.26), ..server_note("b", "Here", "1", "") }, server_note("c", "There", "3", ""), server_note("d", "Both", "3", "")
+        server_note("f", "Emptied", "1", ""), server_note("g", "New: name", "1", ""), server_note("h", "Ideas", "theirs", ""), server_note("i", "", "no title", ""), server_note("j", "", "none either", ""), server_note("k", "Twin", "t", "")
     ]
     let (known, m) = merge_notes(files, base, there, [])
     let names: Vec<str> = []
     for n in known { names.push(n.file.clone()) }
     assert names == ["Same", "Here", "There", "Both", "Emptied", "New  name", "Ideas 2", "Untitled", "Untitled 2", "Twin"]
     // The place goes back with the text, or the server would drop it.
-    assert m.ops == [Op.PutNote(PaNote { body: "2", file: "Here", ..there[1].clone() }), Op.PutNote(pa_note("", "Only here", "x", "Only here")), Op.PutNote(pa_note("", "ideas", "mine", "ideas"))]
+    assert m.ops == [Op.PutNote(PaNote { body: "2", file: "Here", ..there[1].clone() }), Op.PutNote(server_note("", "Only here", "x", "Only here")), Op.PutNote(server_note("", "ideas", "mine", "ideas"))]
     assert m.shelve == ["Both", "Name", "Deleted"] && m.lost == ["Both"]
     let wrote: Vec<str> = []
     for n in m.write { wrote.push("${n.title}=${n.text}") }
@@ -647,7 +647,7 @@ test "a journal day keeps what was added on both sides" {
 test "deleting from the server waits for a yes" {
     provide { std.sys.MemFs } {
         let s = load("/l", "2026-12-28")?
-        s.pa = Pa { on: true, todos: [linked("a", "Call")], notes: [pa_note("n", "A/B", "x", "A B")] }
+        s.server = Server { on: true, todos: [linked("a", "Call")], notes: [server_note("n", "A/B", "x", "A B")] }
         s.todos = [linked("a", "Call"), Todo { title: "Only here" }]
         write_whole("/l/notes/A B.md", "x\n")?
         let a = answer("Sure.")
@@ -656,11 +656,11 @@ test "deleting from the server waits for a yes" {
         a.journal = "Good day."
         accept(mut s, a)?
         assert s.todos.len() == 1 && s.asks.len() == 2 && s.deeds == [Deed { tab: JOURNAL, text: "Added to today's journal" }, Deed { tab: AGENTS, agent: "Planner", text: "Removed: Only here" }]
-        assert std.sys.Fs.read_text(journal_path("/l", "2026-12-28"))? == "Good day.\n\n" && s.pa_want == "sync"
+        assert std.sys.Fs.read_text(journal_path("/l", "2026-12-28"))? == "Good day.\n\n" && s.server_want == "sync"
         press(mut s, .Remove(1))
         press(mut s, .Keep(0))
         save(mut s)?
-        assert s.asks.is_empty() && s.todos.len() == 1 && load_pa("/l")?.gone == [Removal { kind: "note", id: "n", title: "A B" }]
+        assert s.asks.is_empty() && s.todos.len() == 1 && load_server("/l")?.gone == [Removal { kind: "note", id: "n", title: "A B" }]
         assert !std.sys.Fs.exists("/l/notes/A B.md")? && std.sys.Fs.list("/l/notes/old")?.len() == 1
         // A repeating one on the server is ticked off, and the server adds the next.
         s.todos[0].repeat = "daily"
@@ -672,8 +672,8 @@ test "deleting from the server waits for a yes" {
 test "The server reminds about the to-dos it knows, Lyla about the rest" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let s = load("/l", "2026-12-29")?
-        s.pa = Pa { on: true, todos: [linked("a", "On the server"), linked("b", "Moved here")] }
-        s.pa_changed = true
+        s.server = Server { on: true, todos: [linked("a", "On the server"), linked("b", "Moved here")] }
+        s.server_changed = true
         s.todos = [linked("a", "On the server"), Todo { time: "09:30", ..linked("b", "Moved here") }]
         s.todos_changed = true
         save(mut s)?
@@ -743,7 +743,7 @@ test "a message from the phone is asked once, leaves the page alone, and is answ
         take_mail(mut s, mail, [])
         assert said(s).len() == 1 && s.ask && s.tab == 1 && from_phone(s) && answers(s, ["m1", "m2"]).is_empty()
         s.ask = false
-        s.pa = Pa { on: true, todos: [linked("a", "Call")] }
+        s.server = Server { on: true, todos: [linked("a", "Call")] }
         s.todos = [linked("a", "Call")]
         let a = answer("Edit the reel.")
         a.drop_todos = ["Call"]
@@ -752,7 +752,7 @@ test "a message from the phone is asked once, leaves the page alone, and is answ
         assert told.len() == 1 && told[0].to == "m1" && told[0].text == "Edit the reel." && told[0].cards.len() == 1 && told[0].cards[0].id == "todo:a"
         // A yes on the phone deletes it, and a second one changes nothing.
         take_mail(mut s, [], [Choice { card: "todo:a", choice: "yes" }, Choice { card: "todo:a", choice: "yes" }])
-        assert s.todos.is_empty() && s.pa.gone.len() == 1 && s.asks.is_empty()
+        assert s.todos.is_empty() && s.server.gone.len() == 1 && s.asks.is_empty()
         // After a restart the same message is not asked again.
         save(mut s)?
         let again = load("/l", "2026-12-28")?
@@ -867,7 +867,7 @@ test "the journal counts days, colours them, and sends a mood without the place"
         press(mut s, .Write("2026-12-28"))
         press(mut s, .Mood("Calm"))
         assert mood_of(s, s.today) == "Calm"
-        let m = merge_days([Note { title: s.today.clone(), text: "Words" }], [], [], s.pa.picks)
+        let m = merge_days([Note { title: s.today.clone(), text: "Words" }], [], [], s.server.picks)
         assert m.ops == [Op.PutDay(PaDay { day: "2026-12-28", mood: .Some("Calm"), body: "Words" })]
         press(mut s, .Mood("Calm"))
         assert mood_of(s, s.today).is_empty()

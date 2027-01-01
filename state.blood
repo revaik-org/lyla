@@ -376,15 +376,15 @@ pub struct State {
     pub agents_changed: bool = false
     pub desks_changed: bool = false
     /// What this Mac and the server last agreed on.
-    pub pa: Pa = Pa {}
-    pub pa_changed: bool = false
+    pub server: Server = Server {}
+    pub server_changed: bool = false
     /// What to do about the server after this frame: "in", "out" or "sync".
-    pub pa_want: str = ""
+    pub server_want: str = ""
     /// How the server is doing, in a few words.
-    pub pa_says: str = ""
-    pub pa_busy: bool = false
+    pub server_says: str = ""
+    pub server_busy: bool = false
     /// The server no longer accepts the sign-in.
-    pub pa_locked: bool = false
+    pub server_locked: bool = false
     /// Removals that wait for the owner's yes, until the next question.
     pub asks: Vec<Removal> = []
     /// Work for T3 Code that waits for the same.
@@ -684,13 +684,13 @@ priv fn put_out(mut s: State, x: Sheet) {
 }
 
 /// The note on the server behind a file here.
-pub fn pa_note_of(s: State, file: str) -> Option<u64> { s.pa.notes.find_index({ n => n.file == file }) }
+pub fn server_note_of(s: State, file: str) -> Option<u64> { s.server.notes.find_index({ n => n.file == file }) }
 
 /// How a note is called: its title on the server, which can hold what a file name cannot, or its file.
 pub fn note_name(s: State, n: Note) -> str {
-    let old = pa_note_of(s, n.title)
+    let old = server_note_of(s, n.title)
     if old is .Some(i) {
-        let p = s.pa.notes[i]
+        let p = s.server.notes[i]
         if !p.renamed.is_empty() { return p.renamed.clone() }
         if !p.title.is_empty() { return p.title.clone() }
     }
@@ -699,14 +699,14 @@ pub fn note_name(s: State, n: Note) -> str {
 
 /// The mood of a day, or an empty string. One picked here counts before the server has heard of it.
 pub fn mood_of(s: State, day: str) -> str {
-    if s.pa.picks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
-    if s.pa.days.find({ d => d.day == day }) is .Some(d) { return d.mood ?? "" }
-    if s.pa.marks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
+    if s.server.picks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
+    if s.server.days.find({ d => d.day == day }) is .Some(d) { return d.mood ?? "" }
+    if s.server.marks.find({ m => m.day == day }) is .Some(m) { return m.mood ?? "" }
     ""
 }
 
 /// Whether a day has words or a mood.
-pub fn written(s: State, day: str) -> bool { s.days.contains(day) || s.pa.marks.any({ m => m.day == day }) || !mood_of(s, day).is_empty() }
+pub fn written(s: State, day: str) -> bool { s.days.contains(day) || s.server.marks.any({ m => m.day == day }) || !mood_of(s, day).is_empty() }
 
 /// How many days in a row have an entry, up to today or yesterday.
 pub fn streak(s: State) -> u64 {
@@ -723,7 +723,7 @@ pub fn month_of(s: State) -> str { if s.month.is_empty() { s.today[0..7].clone()
 pub fn first_month(s: State) -> str {
     let out: str = s.today[0..7].clone()
     if !s.days.is_empty() && s.days[0] < out { out = s.days[0][0..7].clone() }
-    if !s.pa.marks.is_empty() && s.pa.marks[0].day < out { out = s.pa.marks[0].day[0..7].clone() }
+    if !s.server.marks.is_empty() && s.server.marks[0].day < out { out = s.server.marks[0].day[0..7].clone() }
     out
 }
 
@@ -741,11 +741,11 @@ priv fn remove_asked(mut s: State, i: u64) {
     let r = s.asks[i].clone()
     s.todos.retain { t => t.id != r.id || t.id.is_empty() }
     s.asks.retain { a => a.id != r.id }
-    s.pa.gone.push(move r)
+    s.server.gone.push(move r)
     s.waiting_changed = true
     s.todos_changed = true
-    s.pa_changed = true
-    s.pa_want = "sync"
+    s.server_changed = true
+    s.server_want = "sync"
 }
 
 /// A yes or no to a card. One from the phone may start work only when that is switched on.
@@ -864,28 +864,28 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let file = x.name.clone()
             s.sheet = .None
             s.sure = false
-            if pa_note_of(s, file) is .Some(i) {
-                let id = s.pa.notes[i].id.clone()
-                s.pa.gone.push(Removal { kind: "note", id: move id, title: file.clone() })
-                s.pa_changed = true
-                s.pa_want = "sync"
+            if server_note_of(s, file) is .Some(i) {
+                let id = s.server.notes[i].id.clone()
+                s.server.gone.push(Removal { kind: "note", id: move id, title: file.clone() })
+                s.server_changed = true
+                s.server_want = "sync"
             } else if !file.is_empty() { s.binned.push(file.clone()) }
             s.notes.retain { n => n.title != file }
         }
         .Mood(mood) => if s.sheet is .Some(x) {
             let day = x.name.clone()
             let new: Option<str> = if mood_of(s, day) == mood { .None } else { .Some(move mood) }
-            s.pa.picks.retain { m => m.day != day }
-            s.pa.picks.push(PaMark { day: move day, mood: move new })
-            s.pa_changed = true
-            s.pa_want = "sync"
+            s.server.picks.retain { m => m.day != day }
+            s.server.picks.push(PaMark { day: move day, mood: move new })
+            s.server_changed = true
+            s.server_want = "sync"
         }
         .Month(by) => {
             let now = month_of(s)
             let first = match try std.time.parse_date("$now-01") { .Ok(d) => d, .Err(_) => return }
             let next: str = std.time.format_date(std.time.add_months(first, by))[0..7].clone()
             if next < first_month(s) || next > s.today[0..7] { return }
-            if !s.months.contains(next) { s.months.push(next.clone()); if s.pa.on { s.pa_want = "sync" } }
+            if !s.months.contains(next) { s.months.push(next.clone()); if s.server.on { s.server_want = "sync" } }
             s.month = move next
             s.next_chores = 0
         }
@@ -901,9 +901,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Finish(i) => {
             if i < s.todos.len() {
-                finish(mut s.todos[i], s.today, s.pa.on)
+                finish(mut s.todos[i], s.today, s.server.on)
                 s.todos_changed = true
-                s.pa_want = "sync"
+                s.server_want = "sync"
             }
         }
         .Card(title) => { s.card = move title; s.sure = false }
@@ -978,8 +978,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Reveal => s.reveal = true
         .Stay => if !s.app.is_empty() { s.staying = true }
         .Speak => { s.settings.speak = !s.settings.speak; s.settings_changed = true; if !s.settings.speak { s.to_say = .Some("") } }
-        .Pair => s.pa_want = if s.pa.on && !s.pa_locked { "sync" } else { "in" }
-        .Unpair => s.pa_want = "out"
+        .Pair => s.server_want = if s.server.on && !s.server_locked { "sync" } else { "in" }
+        .Unpair => s.server_want = "out"
         .Remove(i) => if i < s.asks.len() { remove_asked(mut s, i) }
         .Keep(i) => if i < s.asks.len() { let card = card_id(s.asks[i]); decide(mut s, card, false, .Here) }
         .Start(i) => if i < s.starts.len() { let card = s.starts[i].id.clone(); decide(mut s, card, true, .Here) }
@@ -989,7 +989,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // The stronger switch never stays on behind the back of the first.
             if !s.settings.phone { s.settings.phone_starts = false }
             s.settings_changed = true
-            if s.settings.phone && !s.pa.on { s.pa_want = "in" }
+            if s.settings.phone && !s.server.on { s.server_want = "in" }
         }
         .PhoneStarts => { s.settings.phone_starts = !s.settings.phone_starts && s.settings.phone; s.settings_changed = true }
         // A new program starts on its own default model.
@@ -1010,7 +1010,7 @@ pub fn chosen(s: State, item: i32) -> Option<Msg> {
         5 => .Some(.Settings(0))
         6 => .Some(.Hire)
         7 => .Some(.Talk)
-        8 => .Some(.Open(s.pa.at.clone()))
+        8 => .Some(.Open(s.server.at.clone()))
         9 => .Some(.NewChat)
         10 => .Some(.Look)
         11 => .Some(.Rail)

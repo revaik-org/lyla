@@ -61,7 +61,7 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.busy || s.ask { sh.every("tick", std.time.millis(120), .Tick) }
     if !s.closed.is_empty() || (s.sheet is .Some(x) && x.dirty) { sh.every("write", std.time.millis(400), .Tick) }
     if s.staying { sh.every("stay", std.time.millis(120), .Tick) }
-    if s.pa_busy { sh.every("pa", std.time.millis(120), .Tick) }
+    if s.server_busy { sh.every("server", std.time.millis(120), .Tick) }
     if !s.copied.is_empty() { sh.every("copied", std.time.millis(500), .Tick) }
     if s.menu >= 0 { sh.fd(s.menu, .Tick) }
     sh.every("chores", std.time.seconds(5), .Tick)
@@ -389,7 +389,7 @@ pub fn main() -> u8 {
             if menus(mut s, mut r) { r.invalidate_all() }
             let drawn = !late(mut r) || wakes == LATE
             if pen(mut s, mut shown, mut r, drawn) { r.invalidate_all() }
-            let before = (s.busy, s.time.clone(), s.error.clone(), s.pa_says.clone(), s.pa_busy, s.phone_says.clone(), open_threads(s), s.looked, s.awake, s.staying)
+            let before = (s.busy, s.time.clone(), s.error.clone(), s.server_says.clone(), s.server_busy, s.phone_says.clone(), open_threads(s), s.looked, s.awake, s.staying)
             let live = s.hearing != .Off || s.busy
             ears = hear(mut s, move ears)
             voice = speak(mut s, move voice)
@@ -399,7 +399,7 @@ pub fn main() -> u8 {
             pair(mut sync, mut s)
             phone(mut line, sync, mut s)
             work(mut hands, mut s)
-            if live || s.busy != before.0 || s.time != before.1 || s.error != before.2 || s.pa_says != before.3 || s.pa_busy != before.4 || s.phone_says != before.5 || open_threads(s) != before.6 || s.looked != before.7 || s.awake != before.8 || s.staying != before.9 { r.invalidate_all() }
+            if live || s.busy != before.0 || s.time != before.1 || s.error != before.2 || s.server_says != before.3 || s.server_busy != before.4 || s.phone_says != before.5 || open_threads(s) != before.6 || s.looked != before.7 || s.awake != before.8 || s.staying != before.9 { r.invalidate_all() }
             if !s.copy.is_empty() {
                 let text = std.mem.take(mut s.copy)
                 let _ = r.with_window(ui.app.MAIN) { mut w => if !w.clipboard_write(text) { s.copied = ""; s.error = "I could not copy that." } }

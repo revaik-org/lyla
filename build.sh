@@ -20,7 +20,7 @@ blood build lyla.main -o "$app/Contents/MacOS/lyla-window" &
 window=$!
 swift build -c release --package-path ears
 wait "$window"
-xcrun actool assets/pa.icon --compile "$app/Contents/Resources" --app-icon pa --platform macosx --target-device mac \
+xcrun actool assets/lyla.icon --compile "$app/Contents/Resources" --app-icon lyla --platform macosx --target-device mac \
     --minimum-deployment-target 15.0 --output-partial-info-plist build/icon.plist --errors >/dev/null
 cp ears/.build/release/ears "$app/Contents/MacOS/ears"
 cp background.sh assets/mascot/*.svg "$app/Contents/Resources/"
@@ -48,8 +48,8 @@ set_key CFBundleExecutable Lyla
 set_key CFBundleIdentifier com.revaik.lyla
 set_key CFBundlePackageType APPL
 set_key CFBundleShortVersionString "$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' state.blood)"
-set_key CFBundleIconFile pa
-set_key CFBundleIconName pa
+set_key CFBundleIconFile lyla
+set_key CFBundleIconName lyla
 set_key LSMinimumSystemVersion 15.0
 set_key NSMicrophoneUsageDescription "Lyla listens when you click her or press Space. The recording stays on this Mac, and only the words go to Claude."
 /usr/libexec/PlistBuddy -c "Add :LSRequiresNativeExecution bool true" "$plist" # or a script asks for Rosetta

@@ -3,7 +3,7 @@
 /// is what both sides last agreed on, so a change can be told apart from what is only old.
 namespace lyla
 
-priv const KEYCHAIN: str = "com.revaik.lyla.pa"
+priv const KEYCHAIN: str = "com.revaik.lyla.server"
 priv const EVERY_NS: u64 = 120_000_000_000
 priv const NET_NS: u64 = 180_000_000_000
 priv const ASK_NS: u64 = 600_000_000_000
@@ -15,7 +15,7 @@ priv const ROUND: u64 = 40
 
 /// What this Mac and the server last agreed on, as the server has it.
 @derive(std.Json, Eq, Show)
-pub struct Pa {
+pub struct Server {
     pub on: bool = false
     /// Which server this is.
     pub at: str = ""
@@ -270,7 +270,7 @@ pub fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", 
 
 /// One request in curl's config. The sign-in goes to curl on its input, never as an argument, which other programs can see.
 /// `what` is the method and the path, such as "GET /api/todos".
-pub fn ask_pa(at: str, token: str, what: str, body: Option<str>) -> str {
+pub fn ask_server(at: str, token: str, what: str, body: Option<str>) -> str {
     let parts = what.split(" ")
     let out = "url = ${quoted("$at${parts[1]}")}\nrequest = ${parts[0]}\nsilent\nshow-error\nmax-time = 30\n"
     if !token.is_empty() { out.push("header = ${quoted("authorization: Bearer $token")}\n") }
@@ -304,12 +304,12 @@ pub fn call(requests: str) -> Thought needs { std.sys.Process, std.sys.Clock } f
 
 priv fn request(at: str, token: str, op: Op) -> str {
     match op {
-        .PutTodo(t) => ask_pa(at, token, "POST /api/todos", .Some(std.json.encode(t)))
-        .TickTodo(t) => ask_pa(at, token, "PATCH /api/todos", .Some(std.json.encode(Tick { id: t.id.clone(), done: t.done })))
-        .DropTodo(id) => ask_pa(at, token, "DELETE /api/todos?id=$id", .None)
-        .PutNote(n) => ask_pa(at, token, "POST /api/notes", .Some(std.json.encode(n)))
-        .DropNote(id) => ask_pa(at, token, "DELETE /api/notes?id=$id", .None)
-        .PutDay(d) => ask_pa(at, token, "POST /api/journal", .Some(std.json.encode(DaySent { day: d.day.clone(), mood: d.mood.clone(), body: d.body.clone() })))
+        .PutTodo(t) => ask_server(at, token, "POST /api/todos", .Some(std.json.encode(t)))
+        .TickTodo(t) => ask_server(at, token, "PATCH /api/todos", .Some(std.json.encode(Tick { id: t.id.clone(), done: t.done })))
+        .DropTodo(id) => ask_server(at, token, "DELETE /api/todos?id=$id", .None)
+        .PutNote(n) => ask_server(at, token, "POST /api/notes", .Some(std.json.encode(n)))
+        .DropNote(id) => ask_server(at, token, "DELETE /api/notes?id=$id", .None)
+        .PutDay(d) => ask_server(at, token, "POST /api/journal", .Some(std.json.encode(DaySent { day: d.day.clone(), mood: d.mood.clone(), body: d.body.clone() })))
     }
 }
 
@@ -335,7 +335,7 @@ priv fn carry_out(mut s: State, folder: str, m: Moves) needs { std.sys.Fs } fail
 }
 
 /// Takes in everything the server sent, and gives back what the server has to hear.
-pub fn take_pa(mut s: State, got: Vec<Reply>) -> Vec<Op> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn take_server(mut s: State, got: Vec<Reply>) -> Vec<Op> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let todos: Vec<Todo> = []
     for t in std.json.decode<Vec<PaTodo>>(got[0].body)? { todos.push(todo_of(t)?) }
     let notes = std.json.decode<Vec<PaNote>>(got[1].body)?
@@ -349,19 +349,19 @@ pub fn take_pa(mut s: State, got: Vec<Reply>) -> Vec<Op> needs { std.sys.Fs, std
     }
 
     refresh(mut s)?
-    let gone = s.pa.gone.clone()
-    let (kept, ops) = merge_todos(s.todos, s.pa.todos, todos, gone, s.today)
-    let (linked, moves) = merge_notes(s.notes, s.pa.notes, notes, gone)
+    let gone = s.server.gone.clone()
+    let (kept, ops) = merge_todos(s.todos, s.server.todos, todos, gone, s.today)
+    let (linked, moves) = merge_notes(s.notes, s.server.notes, notes, gone)
     // Only the months the server was asked for: this one, the last, and older ones that were opened.
     let files: Vec<Note> = []
     for name in names(std.path.join(s.dir, "journal"))? {
         let day = name[0..name.len() - 3]
         if read.contains(day[0..7]) && day <= month.today { files.push(Note { title: day.clone(), text: std.sys.Fs.read_text(journal_path(s.dir, day))? }) }
     }
-    s.pa.picks.retain { p => !days.any({ d => d.day == p.day && d.mood == p.mood }) }
-    let picks = s.pa.picks.clone()
+    s.server.picks.retain { p => !days.any({ d => d.day == p.day && d.mood == p.mood }) }
+    let picks = s.server.picks.clone()
     picks.retain { p => read.contains(p.day[0..7]) }
-    let pages = merge_days(files, s.pa.days, days, picks)
+    let pages = merge_days(files, s.server.days, days, picks)
 
     // The files come first: after a crash in between, the old agreement still tells what changed here.
     s.todos = move kept
@@ -369,13 +369,13 @@ pub fn take_pa(mut s: State, got: Vec<Reply>) -> Vec<Op> needs { std.sys.Fs, std
     carry_out(mut s, "notes", moves)?
     carry_out(mut s, "journal", pages)?
     todos.retain { t => shown(t, s.today) }
-    s.pa.todos = move todos
-    s.pa.notes = move linked
-    s.pa.days.retain { d => !read.contains(d.day[0..7]) }
-    s.pa.days.append_cloned(days)
-    s.pa.marks = month.days.clone()
-    s.pa.gone.retain { g => ops.contains(Op.DropTodo(g.id.clone())) || moves.ops.contains(Op.DropNote(g.id.clone())) }
-    s.pa_changed = true
+    s.server.todos = move todos
+    s.server.notes = move linked
+    s.server.days.retain { d => !read.contains(d.day[0..7]) }
+    s.server.days.append_cloned(days)
+    s.server.marks = month.days.clone()
+    s.server.gone.retain { g => ops.contains(Op.DropTodo(g.id.clone())) || moves.ops.contains(Op.DropNote(g.id.clone())) }
+    s.server_changed = true
     save(mut s)?
     refresh(mut s)?
     ops.append_cloned(moves.ops)
@@ -403,7 +403,7 @@ priv fn months(today: str) -> (str, str) {
 
 /// Notes that server has made a change. What was changed here meanwhile stays, and goes out next time.
 pub fn settle(mut s: State, op: Op, got: Reply) needs { std.sys.Clock } fails { std.Malformed, std.sys.IoError, std.json.Bad } {
-    s.pa_changed = true
+    s.server_changed = true
     match op {
         .PutTodo(sent) => {
             let new = todo_of(std.json.decode<PaTodo>(got.body)?)?
@@ -414,17 +414,17 @@ pub fn settle(mut s: State, op: Op, got: Reply) needs { std.sys.Clock } fails { 
                 break
             }
             s.todos_changed = true
-            s.pa.todos.retain { b => b.id != new.id }
-            s.pa.todos.push(move new)
+            s.server.todos.retain { b => b.id != new.id }
+            s.server.todos.push(move new)
         }
         .TickTodo(_) => {
             let t = std.json.decode<Ticked>(got.body)?
             let new = todo_of(t.todo)?
-            s.pa.todos.retain { b => b.id != new.id }
-            s.pa.todos.push(move new)
+            s.server.todos.retain { b => b.id != new.id }
+            s.server.todos.push(move new)
             if t.next is .Some(n) {
                 let round = todo_of(n)?
-                s.pa.todos.push(round.clone())
+                s.server.todos.push(round.clone())
                 s.todos.push(move round)
                 s.todos_changed = true
             }
@@ -432,21 +432,21 @@ pub fn settle(mut s: State, op: Op, got: Reply) needs { std.sys.Clock } fails { 
         .PutNote(sent) => {
             let new = std.json.decode<PaNote>(got.body)?
             new.file = sent.file.clone()
-            s.pa.notes.retain { b => b.id != new.id }
-            s.pa.notes.push(move new)
+            s.server.notes.retain { b => b.id != new.id }
+            s.server.notes.push(move new)
         }
         .PutDay(sent) => {
             let new = std.json.decode<PaDay>(got.body)?
-            s.pa.days.retain { b => b.day != sent.day }
-            s.pa.picks.retain { p => p.day != sent.day || p.mood != sent.mood }
-            if !s.pa.marks.any({ m => m.day == new.day }) { s.pa.marks.push(PaMark { day: new.day.clone() }); s.pa.marks.sort_by { a, b => a.day.cmp(b.day) } }
-            s.pa.days.push(move new)
+            s.server.days.retain { b => b.day != sent.day }
+            s.server.picks.retain { p => p.day != sent.day || p.mood != sent.mood }
+            if !s.server.marks.any({ m => m.day == new.day }) { s.server.marks.push(PaMark { day: new.day.clone() }); s.server.marks.sort_by { a, b => a.day.cmp(b.day) } }
+            s.server.days.push(move new)
         }
         .DropTodo(id) => {
-            s.pa.todos.retain { b => b.id != id }
-            s.pa.gone.retain { g => g.id != id }
+            s.server.todos.retain { b => b.id != id }
+            s.server.gone.retain { g => g.id != id }
         }
-        .DropNote(id) => s.pa.gone.retain { g => g.id != id }
+        .DropNote(id) => s.server.gone.retain { g => g.id != id }
     }
 }
 
@@ -490,17 +490,17 @@ a.runModal == 1000 ? JSON.stringify({ email: ObjC.unwrap(email.stringValue).trim
 """
 
 /// Where the server is: `server` in settings.json, or empty when none is set. A test can point `LYLA_SERVER` at a server on this Mac.
-priv fn pa_address(own: str) -> str needs { std.sys.Env } {
+priv fn server_address(own: str) -> str needs { std.sys.Env } {
     let at = std.sys.Env.var_non_empty("LYLA_SERVER") ?? own.clone()
     if at.starts_with("https://") || at.starts_with("http://localhost:") { at } else { "" }
 }
 
 pub fn Sync.new(mut s: State) -> Sync needs { std.sys.Env, ui.desktop.CredentialHost } {
-    let at = pa_address(s.settings.server)
+    let at = server_address(s.settings.server)
     // What was agreed with another server says nothing about this one.
-    if s.pa.at != at { s.pa = Pa { at: at.clone() } }
+    if s.server.at != at { s.server = Server { at: at.clone() } }
     let y = Sync { at: move at, token: "", doing: .Nothing, going: .None, ops: [], next: 0, asked: 0 }
-    if s.pa.on {
+    if s.server.on {
         let kept: Option<Vec<u8>> = try ui.desktop.CredentialHost.get(KEYCHAIN, y.at)
         if kept is .Some(k) { y.token = std.text.from_utf8_lossy(k) } else { lock_out(mut s) }
     }
@@ -513,8 +513,8 @@ pub fn Sync.stop(move y: Sync) needs { std.sys.Process } {
 }
 
 priv fn lock_out(mut s: State) {
-    s.pa_locked = true
-    s.pa_says = "The server asks you to sign in again"
+    s.server_locked = true
+    s.server_says = "The server asks you to sign in again"
 }
 
 /// Starts what is due, or takes in what has finished.
@@ -532,14 +532,14 @@ pub fn pair(mut y: Sync, mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sy
         std.Malformed { .. } => trouble(mut y, mut s, "The server sent something I could not read")
         std.json.Bad { .. } => trouble(mut y, mut s, "The server sent something I could not read")
     }
-    s.pa_busy = y.going is .Some(_)
+    s.server_busy = y.going is .Some(_)
 }
 
 priv fn trouble(mut y: Sync, mut s: State, why: str) needs { std.sys.Clock } {
     y.doing = .Nothing
     y.ops = []
     y.next = std.sys.Clock.now() + EVERY_NS
-    s.pa_says = why.clone()
+    s.server_says = why.clone()
 }
 
 priv fn go(mut y: Sync, doing: Doing, move t: Thought) needs { std.sys.Process } {
@@ -548,32 +548,32 @@ priv fn go(mut y: Sync, doing: Doing, move t: Thought) needs { std.sys.Process }
 }
 
 priv fn begin(mut y: Sync, mut s: State) needs { std.sys.Clock, std.sys.Process, ui.desktop.CredentialHost } fails { std.sys.IoError } {
-    let want = std.mem.take(mut s.pa_want)
+    let want = std.mem.take(mut s.server_want)
     if want == "in" {
         if y.at.is_empty() { s.error = "Put the address of your Lyla server in ~/Lyla/settings.json first, as \"server\": \"https://...\"."; return }
         let cmd = std.sys.command("/usr/bin/osascript")
         cmd.args = ["-l", "JavaScript", "-e", DIALOG]
-        s.pa_says = "Waiting for you to sign in"
+        s.server_says = "Waiting for you to sign in"
         go(mut y, .Asking, run_child(cmd, "", ASK_NS)?)
     } else if want == "out" {
         let forgot: Option<()> = try ui.desktop.CredentialHost.delete(KEYCHAIN, y.at)
-        s.error = if forgot is .None && !s.pa_locked { "I could not remove the sign-in from your Keychain. Delete \"$KEYCHAIN\" in Keychain Access." } else { "" }
-        s.pa.on = false
-        s.pa_locked = false
-        s.pa_changed = true
-        s.pa_says = ""
+        s.error = if forgot is .None && !s.server_locked { "I could not remove the sign-in from your Keychain. Delete \"$KEYCHAIN\" in Keychain Access." } else { "" }
+        s.server.on = false
+        s.server_locked = false
+        s.server_changed = true
+        s.server_says = ""
         let token = std.mem.take(mut y.token)
-        if !token.is_empty() { go(mut y, .SigningOut, call(ask_pa(y.at, token, "POST /api/auth/sign-out", .Some("{}")))?) }
-    } else if s.pa.on && !y.token.is_empty() && (want == "sync" || std.sys.Clock.now() >= y.next) {
+        if !token.is_empty() { go(mut y, .SigningOut, call(ask_server(y.at, token, "POST /api/auth/sign-out", .Some("{}")))?) }
+    } else if s.server.on && !y.token.is_empty() && (want == "sync" || std.sys.Clock.now() >= y.next) {
         let (this, last) = months(s.today)
         let all = ""
         let read: Vec<str> = [move this, move last]
         for m in s.months { read.push(m.clone()) }
-        for p in s.pa.picks { read.push(p.day[0..7].clone()) }
+        for p in s.server.picks { read.push(p.day[0..7].clone()) }
         read.sort_by { a, b => b.cmp(a) }
         read.dedup()
-        for path in ["/api/todos", "/api/notes"] { all.push(ask_pa(y.at, y.token, "GET $path", .None)) }
-        for m in read { all.push(ask_pa(y.at, y.token, "GET /api/journal/month?m=$m", .None)) }
+        for path in ["/api/todos", "/api/notes"] { all.push(ask_server(y.at, y.token, "GET $path", .None)) }
+        for m in read { all.push(ask_server(y.at, y.token, "GET /api/journal/month?m=$m", .None)) }
         y.asked = 2 + read.len()
         go(mut y, .Reading, call(all)?)
     }
@@ -591,31 +591,31 @@ priv fn finished(mut y: Sync, mut s: State, out: str) needs { std.sys.Fs, std.sy
     let got = replies(out)
     match std.mem.replace(mut y.doing, .Nothing) {
         .Asking => {
-            s.pa_says = if s.pa_locked { "The server asks you to sign in again" } else { "" }
+            s.server_says = if s.server_locked { "The server asks you to sign in again" } else { "" }
             if out.trim().is_empty() { return }
             let who = std.json.decode<SignIn>(out)?
-            s.pa_says = "Signing in to the server"
-            go(mut y, .SigningIn, call(ask_pa(y.at, "", "POST /api/auth/sign-in/email", .Some(std.json.encode(who))))?)
+            s.server_says = "Signing in to the server"
+            go(mut y, .SigningIn, call(ask_server(y.at, "", "POST /api/auth/sign-in/email", .Some(std.json.encode(who))))?)
         }
         .SigningIn => {
             let r = if got.is_empty() { Reply { code: 0, body: "", token: "" } } else { got[0].clone() }
             if r.code != 200 || r.token.is_empty() {
                 s.error = match r.code { 401 => "That email or password is wrong.", 429 => "The server wants you to wait a moment before you try again.", 0 => "I could not reach the server.", _ => "Signing in to the server failed (error ${r.code})." }
-                s.pa_says = if s.pa_locked { "The server asks you to sign in again" } else { "" }
+                s.server_says = if s.server_locked { "The server asks you to sign in again" } else { "" }
                 return
             }
             if (try ui.desktop.CredentialHost.set(KEYCHAIN, y.at, std.bytes.of_str(r.token))) is .Err(_) { s.error = "I could not put the sign-in in your Keychain, so I will ask again next time." }
             y.token = r.token.clone()
-            s.pa.on = true
-            s.pa_locked = false
-            s.pa_changed = true
-            s.pa_want = "sync"
-            s.pa_says = "Connected to the server"
+            s.server.on = true
+            s.server_locked = false
+            s.server_changed = true
+            s.server_want = "sync"
+            s.server_says = "Connected to the server"
         }
         .Reading => {
             for r in got { if !went(mut y, mut s, r.code) { return } }
             if got.len() != y.asked { let _ = went(mut y, mut s, 0); return }
-            y.ops = take_pa(mut s, got)?
+            y.ops = take_server(mut s, got)?
             // shortcut: the server is not asked to compare, so an edit made there in the second between reading and writing is overwritten. Send updatedAt once the server checks it.
             if y.ops.is_empty() { all_well(mut y, mut s) } else { send(mut y, s)? }
         }
@@ -630,8 +630,8 @@ priv fn finished(mut y: Sync, mut s: State, out: str) needs { std.sys.Fs, std.sy
             }
             save(mut s)?
             all_well(mut y, mut s)
-            if refused > 0 { s.pa_says = "The server did not take ${if refused == 1 { "1 change" } else { "$refused changes" }}" }
-            else if ops.len() == ROUND { s.pa_want = "sync" }
+            if refused > 0 { s.server_says = "The server did not take ${if refused == 1 { "1 change" } else { "$refused changes" }}" }
+            else if ops.len() == ROUND { s.server_want = "sync" }
         }
         _ => {}
     }
@@ -646,5 +646,5 @@ priv fn send(mut y: Sync, s: State) needs { std.sys.Process, std.sys.Clock } fai
 
 priv fn all_well(mut y: Sync, mut s: State) needs { std.sys.Clock } {
     y.next = std.sys.Clock.now() + EVERY_NS
-    s.pa_says = "Same as the server at ${s.time}"
+    s.server_says = "Same as the server at ${s.time}"
 }

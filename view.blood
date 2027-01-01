@@ -358,8 +358,8 @@ priv fn button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: 
     v.button_styled(key, label, st, move msg)
 }
 
-priv fn pa_label(s: State) -> str {
-    if !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Connected to the server" } else { "Connect your Lyla account" }
+priv fn server_label(s: State) -> str {
+    if !s.server_says.is_empty() { s.server_says.clone() } else if s.server.on { "Connected to the server" } else { "Connect your Lyla account" }
 }
 
 /// The planner's side: the day, and the to-dos next to it.
@@ -383,7 +383,7 @@ priv fn plan_board(s: State, mut v: ui.View<Msg>, wide: f32) {
                 if !any { v.text("none", "Nothing to do. Say \"remind me to...\" and it lands here.", muted) }
             }
             // To-dos are also on the server.
-            button(mut v, "pa", pa_label(s), false, .Pair)
+            button(mut v, "server", server_label(s), false, .Pair)
         }
     }
 }
@@ -978,15 +978,15 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn account(s: State, mut v: ui.View<Msg>) {
-    group(mut v, "pa", "Lyla account") { mut v =>
-        let note = if s.pa.on && !s.pa_says.is_empty() { s.pa_says.clone() } else if s.pa.on { "Your to-dos, notes and journal are the same here, on your phone and on the web." } else { "Keep your to-dos, notes and journal the same here, on your phone and on the web." }
-        setting(mut v, "account", true, if s.pa.on { "Connected" } else { "Not connected" }, note) { mut v =>
-            if s.pa.on {
-                button(mut v, "sync", if s.pa_locked { "Sign in again" } else { "Sync now" }, s.pa_locked, .Pair)
+    group(mut v, "server", "Lyla account") { mut v =>
+        let note = if s.server.on && !s.server_says.is_empty() { s.server_says.clone() } else if s.server.on { "Your to-dos, notes and journal are the same here, on your phone and on the web." } else { "Keep your to-dos, notes and journal the same here, on your phone and on the web." }
+        setting(mut v, "account", true, if s.server.on { "Connected" } else { "Not connected" }, note) { mut v =>
+            if s.server.on {
+                button(mut v, "sync", if s.server_locked { "Sign in again" } else { "Sync now" }, s.server_locked, .Pair)
                 button(mut v, "unpair", "Disconnect", false, .Unpair)
-            } else { button(mut v, "pair", if s.pa_says.is_empty() { "Connect your Lyla account" } else { s.pa_says.clone() }, s.pa_says.is_empty(), .Pair) }
+            } else { button(mut v, "pair", if s.server_says.is_empty() { "Connect your Lyla account" } else { s.server_says.clone() }, s.server_says.is_empty(), .Pair) }
         }
-        setting(mut v, "web", false, "Lyla on the web", "The same account in your browser.") { mut v => button(mut v, "open", "Open", false, .Open(s.pa.at.clone())) }
+        setting(mut v, "web", false, "Lyla on the web", "The same account in your browser.") { mut v => button(mut v, "open", "Open", false, .Open(s.server.at.clone())) }
     }
     group(mut v, "phone", "Phone") { mut v =>
         setting(mut v, "answer", true, "Answer my phone", phone_line(s)) { mut v => toggle(mut v, "Answer my phone", s.settings.phone, .Phone) }
@@ -998,8 +998,8 @@ priv fn account(s: State, mut v: ui.View<Msg>) {
 
 priv fn phone_line(s: State) -> str {
     if !s.settings.phone { "Talk to me from the Lyla phone app. The server then keeps those messages and my reports, messages for 30 days." }
-    else if !s.pa.on { "Waiting for you to connect your Lyla account" }
-    else if s.pa_locked { "Waiting for you to sign in to the server" }
+    else if !s.server.on { "Waiting for you to connect your Lyla account" }
+    else if s.server_locked { "Waiting for you to sign in to the server" }
     else if s.phone_says.is_empty() { "Connecting" } else { s.phone_says.clone() }
 }
 

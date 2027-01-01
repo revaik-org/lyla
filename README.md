@@ -67,7 +67,7 @@ These agents can search and read, and nothing else. They cannot send, delete, la
 
 ## Coding agents in T3 Code
 
-With [T3 Code](https://t3.codes) running on this Mac, tell her what you want done: "In pa, fix the login page on small screens." She writes the task for the agent and shows it. Nothing starts until you press Start, because an agent can change files and run commands. T3 Code on the Agents page lists the open threads of your projects, the ones that wait for you first, and a notification tells you when one she started is done or has a question.
+With [T3 Code](https://t3.codes) running on this Mac, tell her what you want done: "In my-app, fix the login page on small screens." She writes the task for the agent and shows it. Nothing starts until you press Start, because an agent can change files and run commands. T3 Code on the Agents page lists the open threads of your projects, the ones that wait for you first, and a notification tells you when one she started is done or has a question.
 
 She finds the projects in `~/.t3/projects` by herself. For one somewhere else, say its full path once, or add it to `folders` in `settings.json`. A project without a default model uses the model of its newest thread.
 
@@ -168,7 +168,7 @@ What an agent opens goes to Anthropic. Its reports stay in `news/`, and the newe
 | `pen.m` | the large text box, a macOS text view, because Blood 0.0.25 has none that wraps on the Mac |
 | `menu.m` | the items in the menu bar, the window's place and the logo |
 | `stay.blood` | switches working with the window closed on and off |
-| `assets/pa.icon` | the app icon, a copy of the one in the Lyla phone app |
+| `assets/lyla.icon` | the app icon, a copy of the one in the Lyla phone app |
 | `ask.blood` | the terminal version |
 
 The chat's layout follows [T3 Chat](https://t3.chat). The Markdown takes its sizes and spacing from [T3 Code](https://github.com/pingdotgg/t3code) (MIT, Copyright (c) 2026 T3 Tools Inc.).

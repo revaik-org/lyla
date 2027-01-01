@@ -21,7 +21,7 @@ pub fn runs_path(dir: str) -> str { std.path.join(dir, "runs.json") }
 pub fn note_path(dir: str, title: str) -> str { std.path.join(dir, "notes/${file_name(title)}.md") }
 pub fn settings_path(dir: str) -> str { std.path.join(dir, "settings.json") }
 pub fn waiting_path(dir: str) -> str { std.path.join(dir, "waiting.json") }
-pub fn pa_path(dir: str) -> str { std.path.join(dir, "server.json") }
+pub fn server_path(dir: str) -> str { std.path.join(dir, "server.json") }
 pub fn news_dir(dir: str, topic: str) -> str { std.path.join(dir, "news/${file_name(topic)}") }
 
 /// A title as a file name that cannot leave its folder.
@@ -92,8 +92,8 @@ pub fn load_runs(dir: str) -> Vec<Run> needs { std.sys.Fs } fails { std.sys.IoEr
     std.json.decode<Vec<Run>>(read_or(runs_path(dir), "[]")?)?
 }
 
-pub fn load_pa(dir: str) -> Pa needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    std.json.decode<Pa>(read_or(pa_path(dir), "{}")?)?
+pub fn load_server(dir: str) -> Server needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Server>(read_or(server_path(dir), "{}")?)?
 }
 
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -149,7 +149,7 @@ pub fn refresh(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError, std.M
     for name in names(std.path.join(s.dir, "notes"))? {
         let file: str = name[0..name.len() - 3].clone()
         // The server knows when a note was really changed. The file only knows when it got here.
-        let at = match pa_note_of(s, file) { .Some(i) => s.pa.notes[i].updatedAt.clone(), .None => "" }
+        let at = match server_note_of(s, file) { .Some(i) => s.server.notes[i].updatedAt.clone(), .None => "" }
         if at.is_empty() { at = std.time.format_rfc3339(std.sys.Fs.stat(std.path.join(s.dir, "notes/$name"))?.modified) }
         notes.push(Note { title: move file, text: std.sys.Fs.read_text(std.path.join(s.dir, "notes/$name"))?, at: move at })
     }
@@ -206,7 +206,7 @@ pub fn write_sheets(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError, 
         // Only now, so a disk that is full loses nothing.
         let _ = s.closed.try_remove(0)
         s.next_chores = 0
-        if s.pa_want.is_empty() { s.pa_want = "sync" }
+        if s.server_want.is_empty() { s.server_want = "sync" }
     }
     if s.sheet is .Some(x) && x.dirty { let new = write_sheet(mut s, x.clone(), false)?; s.sheet = .Some(move new) }
 }
@@ -224,13 +224,13 @@ priv fn write_sheet(mut s: State, was: Sheet, done: bool) -> Sheet needs { std.s
         if x.name.is_empty() || (title != x.was && !title.is_empty()) {
             let taken: Vec<str> = []
             for name in names(std.path.join(s.dir, "notes"))? { let file: str = name[0..name.len() - 3].clone(); if file != x.name { taken.push(move file) } }
-            for n in s.pa.notes { if n.file != x.name { taken.push(n.file.clone()) } }
+            for n in s.server.notes { if n.file != x.name { taken.push(n.file.clone()) } }
             let file = free_name(title, taken)
             if !x.name.is_empty() && file != x.name && std.sys.Fs.exists(sheet_path(s.dir, x))? { std.sys.Fs.rename(sheet_path(s.dir, x), std.path.join(s.dir, "notes/$file.md"))? }
-            if pa_note_of(s, x.name) is .Some(i) && !x.name.is_empty() {
-                s.pa.notes[i].file = file.clone()
-                s.pa.notes[i].renamed = title.clone()
-                s.pa_changed = true
+            if server_note_of(s, x.name) is .Some(i) && !x.name.is_empty() {
+                s.server.notes[i].file = file.clone()
+                s.server.notes[i].renamed = title.clone()
+                s.server_changed = true
             }
             x.name = move file
             x.was = move title
@@ -284,7 +284,7 @@ pub fn take_outcome(mut s: State, o: Outcome) needs { std.sys.Fs } fails { std.s
     take_plan(mut s, a)?
     take_todos(mut s, a)
     take_cards(mut s, a)
-    if !a.todos.is_empty() && s.pa_want.is_empty() { s.pa_want = "sync" }
+    if !a.todos.is_empty() && s.server_want.is_empty() { s.server_want = "sync" }
 }
 
 priv fn put_item(mut items: Vec<Item>, t: Item) {
@@ -326,7 +326,7 @@ pub fn load(dir: str, today: str) -> State needs { std.sys.Fs } fails { std.sys.
     s.agents = load_agents(dir)?
     move_videos(mut s)?
     for a in s.agents { if !a.columns.is_empty() { s.desks.push(Desk { name: a.name.clone(), cards: load_desk(dir, a.name)? }) } }
-    s.pa = load_pa(dir)?
+    s.server = load_server(dir)?
     s.settings = load_settings(dir)?
     if !s.memory.is_empty() { s.settings.met = true }
     s.mine = std.json.decode<Vec<Thread>>(read_or(threads_path(dir), "[]")?)?
@@ -421,15 +421,15 @@ pub fn save(mut s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
         write_whole(waiting_path(s.dir), std.json.encode(Waiting { asks: s.asks.clone(), starts: s.starts.clone(), chat: s.asking.clone() }))?
         s.waiting_changed = false
     }
-    if s.pa_changed {
+    if s.server_changed {
         // A removed note leaves the folder now, and the server with the next sync.
-        for g in s.pa.gone {
-            let old = s.pa.notes.find({ n => n.id == g.id })
+        for g in s.server.gone {
+            let old = s.server.notes.find({ n => n.id == g.id })
             if old is .Some(n) { shelve(s, n.file)? }
         }
-        s.pa.notes.retain { n => !s.pa.gone.any({ g => g.id == n.id }) }
-        write_whole(pa_path(s.dir), std.json.encode_pretty(s.pa))?
-        s.pa_changed = false
+        s.server.notes.retain { n => !s.server.gone.any({ g => g.id == n.id }) }
+        write_whole(server_path(s.dir), std.json.encode_pretty(s.server))?
+        s.server_changed = false
     }
 }
 
@@ -467,7 +467,7 @@ priv fn take_todos(mut s: State, a: Answer) {
         }
         let ticked = new.done
         new.done = false
-        if ticked { finish(mut new, s.today, s.pa.on) }
+        if ticked { finish(mut new, s.today, s.server.on) }
         if same is .Some(i) { s.todos[i] = move new } else { s.todos.push(move new) }
     }
     for title in a.drop_todos { s.todos.retain { t => t.title != title || s.asks.any({ r => r.id == t.id }) } }
@@ -584,11 +584,11 @@ pub fn job_title(s: State, j: Job) -> str {
 /// The removals in an answer that would also delete something on the server. Those wait for a yes.
 priv fn asks_of(s: State, a: Answer) -> Vec<Removal> {
     let out: Vec<Removal> = []
-    if !s.pa.on { return out }
+    if !s.server.on { return out }
     for t in s.todos {
         if !t.id.is_empty() && a.drop_todos.contains(t.title) { out.push(Removal { kind: "todo", id: t.id.clone(), title: t.title.clone() }) }
     }
-    for n in s.pa.notes {
+    for n in s.server.notes {
         if a.drop_notes.any({ title => file_name(title) == n.file }) { out.push(Removal { kind: "note", id: n.id.clone(), title: n.file.clone() }) }
     }
     out
@@ -632,7 +632,7 @@ pub fn accept(mut s: State, a: Answer) needs { std.sys.Fs } fails { std.sys.IoEr
     if a.met && !s.settings.met { s.settings.met = true; s.settings_changed = true }
     let entry = a.journal.trim()
     // An entry on the server is one text per day, without times.
-    if !entry.is_empty() { append(journal_path(s.dir, s.today), if s.pa.on { "$entry\n\n" } else { "## ${s.time}\n\n$entry\n\n" })? }
+    if !entry.is_empty() { append(journal_path(s.dir, s.today), if s.server.on { "$entry\n\n" } else { "## ${s.time}\n\n$entry\n\n" })? }
     take_plan(mut s, a)?
     for title in a.drop_notes { if !s.asks.any({ r => r.kind == "note" && r.title == file_name(title) }) { shelve(s, title)? } }
     for n in a.notes {
@@ -642,7 +642,7 @@ pub fn accept(mut s: State, a: Answer) needs { std.sys.Fs } fails { std.sys.IoEr
     take_todos(mut s, a)
     take_agents(mut s, a)
     take_cards(mut s, a)
-    if s.pa_want.is_empty() { s.pa_want = "sync" }
+    if s.server_want.is_empty() { s.server_want = "sync" }
     reply(mut s, a.reply)
     if chat_at(s, s.asking) is .Some(i) && s.chats[i].title.is_empty() && !a.title.trim().is_empty() {
         s.chats[i].title = short(one_line(a.title), 80)

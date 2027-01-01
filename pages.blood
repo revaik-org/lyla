@@ -52,7 +52,7 @@ priv fn notes_page(s: State, mut v: ui.View<Msg>) {
         v.spacer("above", .Fill, .Fixed(34.0))
         v.row("top", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
             v.row("count", ui.Box { w: .Hug, style: count_box }) { mut v => v.text("text", if s.notes.len() == 1 { "1 note" } else { "${s.notes.len()} notes" }, count) }
-            button(mut v, "pa", pa_label(s), false, .Pair)
+            button(mut v, "server", server_label(s), false, .Pair)
         }
         v.text("heading", "Notes", big)
         v.describe_heading()
@@ -84,7 +84,7 @@ priv fn note_card(s: State, mut v: ui.View<Msg>, i: u64, n: Note, w: f32) {
         let lines = wrap(mut v, plain_text(n.text, 600), body.font, w - 38.0)
         if lines.len() > 3 { lines.truncate(3); lines[2] = "${lines[2]}..." }
         stacked(mut v, "start", lines, body, w - 38.0, 3.0)
-        let place = match pa_note_of(s, n.title) { .Some(k) => (s.pa.notes[k].place ?? "").clone(), .None => "" }
+        let place = match server_note_of(s, n.title) { .Some(k) => (s.server.notes[k].place ?? "").clone(), .None => "" }
         let links = links_of(n.text).len()
         let about = joined([place, if links == 0 { "" } else if links == 1 { "1 link" } else { "$links links" }])
         if !about.is_empty() { v.text("about", about, small) }
@@ -126,7 +126,7 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
         }
         if x.tab == JOURNAL {
             let mood = mood_of(s, x.name)
-            let place = match s.pa.days.find({ d => d.day == x.name }) { .Some(d) => d.place ?? "", .None => "" }
+            let place = match s.server.days.find({ d => d.day == x.name }) { .Some(d) => d.place ?? "", .None => "" }
             v.row("moods", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 for i in 0..MOODS.len() {
                     let on = mood == MOODS[i].0
@@ -147,7 +147,7 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
             v.row("does", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 if !x.text.trim().is_empty() { copy_button(mut v, x.text, s.copied, "Copy the text") }
                 if x.tab == NOTES && !x.name.is_empty() {
-                    if s.sure { button(mut v, "sure", if pa_note_of(s, x.name) is .Some(_) { "Really delete it, and its photos on the server?" } else { "Really delete it?" }, false, .Shred) } else { tiny(mut v, "delete", "trash", "Delete this note", .Shred) }
+                    if s.sure { button(mut v, "sure", if server_note_of(s, x.name) is .Some(_) { "Really delete it, and its photos on the server?" } else { "Really delete it?" }, false, .Shred) } else { tiny(mut v, "delete", "trash", "Delete this note", .Shred) }
                 }
             }
         }
@@ -166,7 +166,7 @@ priv fn mascot(s: State, mut v: ui.View<Msg>, mood: str, size: f32) {
 }
 
 priv fn about_day(s: State, day: str) -> str {
-    joined([mood_of(s, day), match s.pa.days.find({ d => d.day == day }) { .Some(d) => d.place ?? "", .None => "" }])
+    joined([mood_of(s, day), match s.server.days.find({ d => d.day == day }) { .Some(d) => d.place ?? "", .None => "" }])
 }
 
 /// A day's text for `markdown`. An entry's time is stored as a second level heading, and shows small and grey.
@@ -184,20 +184,20 @@ priv fn journal_page(s: State, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
             v.text("heading", "Journal", big)
             v.describe_heading()
-            button(mut v, "pa", pa_label(s), false, .Pair)
+            button(mut v, "server", server_label(s), false, .Pair)
         }
         v.row("top", ui.Box { gap: 20.0 }) { mut v => today_card(s, mut v, left); month_card(s, mut v) }
         let month = month_of(s)
         let days: Vec<str> = []
         for p in s.journal { days.push(p.title.clone()) }
         // A day can have a mood or photos and no words.
-        for d in s.pa.days { if !days.contains(d.day) { days.push(d.day.clone()) } }
-        for d in s.pa.picks { if d.mood is .Some(_) && !days.contains(d.day) { days.push(d.day.clone()) } }
+        for d in s.server.days { if !days.contains(d.day) { days.push(d.day.clone()) } }
+        for d in s.server.picks { if d.mood is .Some(_) && !days.contains(d.day) { days.push(d.day.clone()) } }
         days.retain { d => d.starts_with(month) && d != s.today }
         days.sort_by { a, b => b.cmp(a) }
         for day in days { entry(s, mut v, day, wide) }
         if days.is_empty() {
-            let coming = s.pa.marks.any({ m => m.day.starts_with(month) && m.day != s.today })
+            let coming = s.server.marks.any({ m => m.day.starts_with(month) && m.day != s.today })
             v.text("none", if coming { "Bringing the entries of ${month_name(month)} from the server." } else { "Nothing written in ${month_name(month)}${if month == s.today[0..7] { " before today" } else { "" }}." }, muted)
             if month > first_month(s) { button(mut v, "earlier", "Show the month before", false, .Month(-1)) }
         }

@@ -91,9 +91,9 @@ pub fn remind(dir: str, now: str) needs { std.sys.Fs, ui.desktop.Host } fails { 
     let from = read_or(path, now)?.trim()
     let today = now[0..10]
     let todos = load_todos(dir)?
-    let pa = load_pa(dir)?
+    let server = load_server(dir)?
     // The server sends its own reminders for the to-dos it knows.
-    if pa.on { todos.retain { t => !pa.todos.any({ b => b.id == t.id && b.due == t.due && b.time == t.time }) } }
+    if server.on { todos.retain { t => !server.todos.any({ b => b.id == t.id && b.due == t.due && b.time == t.time }) } }
     let items = due(load_plan(dir, today)?, todos, today, from, now)
     if items.len() == 1 { alert(dir, "Reminder", items[0])? }
     if items.len() > 1 { alert(dir, "${items.len()} reminders", std.text.join(items, "\n"))? }
