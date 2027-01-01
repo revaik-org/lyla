@@ -14,11 +14,11 @@ A personal assistant for the Mac, Linux and Windows, written in [Blood](https://
 
 A coding agent can do all of it: point T3 Code, Claude Code or Codex at this folder and ask it to follow `SETUP.md`. `./lyla rollback` goes back to the last build that worked. `AGENTS.md` is for coding agents that change the app.
 
-On a Mac you need Blood 0.0.25, Xcode (its Swift builds the listening program), and the `claude` command signed in. For reminders you also need an Apple Development certificate, which Xcode makes for free, and you have to allow notifications the first time you open her. `build.sh` writes the location of `claude` and your `CLAUDE_CONFIG_DIR` into the app, so run it again if either changes.
+On a Mac you need Blood 0.0.30, Xcode (its Swift builds the listening program), and the `claude` command signed in. For reminders you also need an Apple Development certificate, which Xcode makes for free, and you have to allow notifications the first time you open her. `build.sh` writes the location of `claude` and your `CLAUDE_CONFIG_DIR` into the app, so run it again if either changes.
 
 ### On Linux
 
-You need Blood 0.0.25, clang 19 or newer, Rust, wgpu-native v29 and these libraries. On Ubuntu 24.04:
+You need Blood 0.0.30, clang 19 or newer, Rust, wgpu-native v29 and these libraries. On Ubuntu 24.04:
 
 ```sh
 sudo apt install libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev \
@@ -30,7 +30,7 @@ Unzip `wgpu-linux-x86_64-release.zip` (or `aarch64`) from the [wgpu-native v29.0
 
 ### On Windows
 
-You need Blood 0.0.25 (the `windows-x86_64.zip` from its releases), LLVM (`winget install LLVM.LLVM`), Rust, Git for Windows (Lyla runs its agents through its `sh`) and the `claude` command signed in. In PowerShell:
+You need Blood 0.0.30 (the `windows-x86_64.zip` from its releases), LLVM (`winget install LLVM.LLVM`), Rust, Git for Windows (Lyla runs its agents through its `sh`) and the `claude` command signed in. In PowerShell:
 
 ```powershell
 .\lyla.ps1 doctor

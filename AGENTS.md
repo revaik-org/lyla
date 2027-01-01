@@ -58,7 +58,7 @@ A desk is an agent with board columns. Its cards live in `~/Lyla/desks/<name>.js
 
 ## Blood pointers
 
-Facts taken from this repository's code. Blood 0.0.25.
+Facts taken from this repository's code. Blood 0.0.30.
 
 1. Functions are `pub fn` or `priv fn`. `priv fn unit(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }`.
 2. Effects a function uses go in `needs { ... }`, errors it can raise in `fails { ... }`: `-> Thought needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError }`.

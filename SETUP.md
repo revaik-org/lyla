@@ -23,7 +23,7 @@ Swift builds the listening program in `ears/`, and `xcrun actool` and `codesign`
 
 ### 3. Blood at the pinned version
 
-The version is in `package.blood`, on the `toolchain:` line (0.0.25 today).
+The version is in `package.blood`, on the `toolchain:` line (0.0.30 today).
 
 - Check: `blood --version` prints that version.
 - Fix: tell the owner to install it from https://github.com/anomalyco/blood. Do not pipe a remote install script to `sh`. Let the owner run the installer.

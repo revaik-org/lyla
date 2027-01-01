@@ -221,7 +221,7 @@ AGPLv3 for everything, with a contributor license agreement (CLA) from the first
 
 ## Risks
 
-The largest risk is that coding agents barely know Blood, which is at version 0.0.25.
+The largest risk is that coding agents barely know Blood, which is at version 0.0.30.
 
 | Risk | Effect | Response |
 | --- | --- | --- |

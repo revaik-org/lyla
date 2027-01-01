@@ -71,8 +71,8 @@ priv fn held(dir: str, name: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let size = ui.app.Size { w: 1280.0, h: 820.0 }
-    sh.window_with(ui.app.MAIN, "Lyla", ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(ui.app.Size { w: 1000.0, h: 720.0 }) } })
+    let size = ui.Size { w: 1280.0, h: 820.0 }
+    sh.window_with(ui.app.MAIN, "Lyla", ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 1000.0, h: 720.0 }) } })
     if s.hearing != .Off { sh.every("hear", std.time.millis(33), .Tick) }
     if s.busy || s.ask { sh.every("tick", std.time.millis(120), .Tick) }
     if !s.closed.is_empty() || (s.sheet is .Some(x) && x.dirty) { sh.every("write", std.time.millis(400), .Tick) }
