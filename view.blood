@@ -294,8 +294,10 @@ priv fn problem(s: State, mut v: ui.View<Msg>) {
     let box_st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 10.0), radius: 12.0, bg: .Some(ink(CARD)), border_w: 1.0, border: .Some(ui.Color.from_rgb(ORANGE, 0.6)) })
     let st = v.style(words(13.0, TEXT))
     v.row("error", ui.Box { w: .Hug, max_w: 720.0, gap: 14.0, align: .Center, style: box_st }) { mut v =>
-        v.col("why", ui.Box { w: .Hug, max_w: 560.0 }) { mut v => v.text("text", s.error, st) }
+        v.describe_live_polite()
+        v.col("why", ui.Box { w: .Hug, max_w: 560.0 }) { mut v => v.text_box("text", s.error, .Hug, .Hug, st) }
         if unanswered(s) { button(mut v, "retry", "Try again", false, .Retry) }
+        tiny(mut v, "dismiss", "xmark", "Dismiss", .Dismiss)
     }
 }
 
@@ -484,7 +486,7 @@ priv fn board(s: State, mut v: ui.View<Msg>, wide: f32, a: Agent) {
                             if !c.day.is_empty() { v.text("day", long_day(c.day), muted) }
                         }
                     }
-                    if !any { v.text("none", "Nothing here.", muted) }
+                    if !any { v.text_box("none", "No cards here yet.", .Fill, .Hug, muted) }
                 }
             }
         }
@@ -683,7 +685,13 @@ priv fn agent(s: State, mut v: ui.View<Msg>, i: u64, room: f32) {
         }
     }
     v.spacer("under_head", .Fill, .Fixed(18.0))
-    if !busy && !r.error.is_empty() { v.text_box("why", "The last run failed: ${r.error}", .Fixed(wide), .Hug, warm); v.spacer("under_why", .Fill, .Fixed(12.0)) }
+    if !busy && !r.error.is_empty() {
+        v.row("why", ui.Box { w: .Fixed(wide), gap: 12.0, align: .Center }) { mut v =>
+            v.text_box("text", "The last run failed: ${r.error}", .Fill, .Hug, warm)
+            button(mut v, "again", "Try again", false, .Go)
+        }
+        v.spacer("under_why", .Fill, .Fixed(12.0))
+    }
     match side {
         0 => if a.board == "plan" { plan_board(s, mut v, wide) }
             else if cards_of(s, a.name).find({ c => c.title == s.card }) is .Some(c) { card_page(s, mut v, wide, a, c) }
@@ -772,8 +780,8 @@ priv fn settings(s: State, mut v: ui.View<Msg>, a: Agent, wide: f32) {
     v.scroll("settings", ui.Box { w: .Fixed(wide), h: .Fill }) { mut v =>
         v.col("column", ui.Box { max_w: 640.0, gap: 22.0 }) { mut v =>
             part(mut v, "job", "Its job", "Tell Lyla below what to change.") { mut v =>
-                v.text("text", a.ask, body)
-                for i in 0..a.urls.len() { v.col_ix(i, ui.Box {}) { mut v => v.text("page", a.urls[i], body) } }
+                v.text_box("text", a.ask, .Fill, .Hug, body)
+                for i in 0..a.urls.len() { v.col_ix(i, ui.Box {}) { mut v => v.text_box("page", a.urls[i], .Fill, .Hug, body) } }
             }
             part(mut v, "sees", "What it can look at", "One thing only, so that what is private cannot reach the web. It reads, and changes nothing there. For something else, make a new agent.") { mut v =>
                 v.text("text", match a.source { "google" => "Your Gmail and Google Calendar", "you" => "Your plans, to-dos, journal and notes", _ => "The web" }, body)
@@ -850,8 +858,9 @@ priv fn threads_board(s: State, mut v: ui.View<Msg>, room: f32) {
     v.col("code", ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
         v.text("heading", "T3 Code", big)
         v.describe_heading()
-        if s.looked && !s.has_t3 { v.text("none", "Lyla can start and follow coding agents in T3 Code. Open T3 Code on this computer, add a project, and come back here.", more) }
-        else if s.looked && all.is_empty() { v.text("none", "Nothing is open. Tell Lyla \"In ${base_name(s.projects[0].folder)}, fix the...\" and she gets it ready for you to start.", more) }
+        if !s.looked { v.text("none", "Looking for T3 Code on this computer...", more) }
+        else if !s.has_t3 { v.text("none", "Lyla can start and follow coding agents in T3 Code. Open T3 Code on this computer, add a project, and come back here.", more) }
+        else if all.is_empty() { v.text("none", "Nothing is open. Tell Lyla \"In ${base_name(s.projects[0].folder)}, fix the...\" and she gets it ready for you to start.", more) }
         v.scroll("threads", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
             let title = v.style(strong(15.0))
             let muted = v.style(words(13.0, MUTED))

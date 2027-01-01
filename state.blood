@@ -41,6 +41,8 @@ pub struct Sheet {
     /// The file's text when it was last read or written.
     pub base: str = ""
     pub dirty: bool = false
+    /// It shows the Markdown drawn instead of the text to write in.
+    pub preview: bool = false
 }
 
 @derive(std.Json, Eq, Show)
@@ -449,7 +451,7 @@ pub struct State {
 }
 
 @derive(Eq, Show)
-pub enum Msg { Draft(str), Send, Say, NewChat, Chat(str), Pin(str), Drop(str), Seek(str), Look, Rail, Theme(u64), Suggest(str), Stop, NewNote, Note(str), Write(str), Title(str), Body(str), Close, Shred, Mood(str), Month(i64), Find(str), Mark(u64), Talk, Hush, Toggle(u64), Finish(u64), Card(str), Move(str), Discard, Meet(str), Hire, Code, Side(u64), Go, Add(u64), Item(u64), Every(str), Day(str), Shift(i64), Fire, Show(u64), Open(str), Copy(str), Settings(u64), Forget(u64), Reveal, Stay, Retry, Pair, Unpair, Remove(u64), Keep(u64), Start(u64), Skip(u64), Phone, PhoneStarts, Speak, ChatWith(str), ChatModel(str), ChatClaude(str), AgentsWith(str), AgentsModel(str), AgentsClaude(str), Update, Restart, Ears(str), VoiceLanguage(str), Tick }
+pub enum Msg { Draft(str), Send, Say, NewChat, Chat(str), Pin(str), Drop(str), Seek(str), Look, Rail, Theme(u64), Suggest(str), Stop, NewNote, Note(str), Write(str), Title(str), Body(str), Close, Shred, Mood(str), Month(i64), Find(str), Mark(u64), Talk, Hush, Toggle(u64), Finish(u64), Card(str), Move(str), Discard, Meet(str), Hire, Code, Side(u64), Go, Add(u64), Item(u64), Every(str), Day(str), Shift(i64), Fire, Show(u64), Open(str), Copy(str), Settings(u64), Forget(u64), Reveal, Stay, Retry, Pair, Unpair, Remove(u64), Keep(u64), Start(u64), Skip(u64), Phone, PhoneStarts, Speak, ChatWith(str), ChatModel(str), ChatClaude(str), Preview(bool), Dismiss, AgentsWith(str), AgentsModel(str), AgentsClaude(str), Update, Restart, Ears(str), VoiceLanguage(str), Tick }
 
 pub const TABS: [str; 5] = ["Talk", "Chat", "Agents", "Notes", "Journal"]
 pub const CHAT: u64 = 1
@@ -883,7 +885,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Note(file) => {
             if s.notes.find({ n => n.title == file }) is .Some(n) {
                 let name = note_name(s, n)
-                put_out(mut s, Sheet { tab: NOTES, name: move file, title: name.clone(), was: move name, text: n.text.trim(), base: n.text.trim() })
+                put_out(mut s, Sheet { tab: NOTES, name: move file, title: name.clone(), was: move name, text: n.text.trim(), base: n.text.trim(), preview: !n.text.trim().is_empty() })
             }
         }
         .Write(day) => {
@@ -895,6 +897,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Title(text) => if s.sheet is .Some(x) { s.sheet = .Some(Sheet { title: move text, dirty: true, ..x.clone() }) }
         .Body(text) => if s.sheet is .Some(x) { s.sheet = .Some(Sheet { text: move text, dirty: true, ..x.clone() }) }
+        .Dismiss => s.error = ""
+        .Preview(on) => if s.sheet is .Some(x) { s.sheet = .Some(Sheet { preview: on, ..x.clone() }); s.focus = !on }
         .Close => put_away(mut s)
         .Shred => if s.sheet is .Some(x) && x.tab == NOTES {
             if !s.sure { s.sure = true; return }

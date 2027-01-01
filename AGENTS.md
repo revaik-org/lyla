@@ -43,6 +43,7 @@ On Linux and Windows, `host_other.c` stands in for `menu.m`, `pen.m` and `run_lo
 
 ## House rules
 
+- Check each change to a page against `docs/ui-checklist.md`: its loading, empty, error, overflow and loaded states.
 - Copy the owner reads is plain English: short sentences, no jargon, no marketing words. Match the tone of `README.md`.
 - Comments explain why, not what. Each file starts with a `///` comment saying what it is for. Keep it true when you change the file.
 - The privacy split. Each agent has exactly one source: `web`, `google` or `you` (what Lyla keeps). Never give an agent two, and never widen what a source can reach. The chat that talks to the owner knows everything and has no tools. Agents on the web or in Google always run on Claude, because only Claude can be kept to that one source (`agent_brain` in `providers.blood`). See the top of `brain.blood`.

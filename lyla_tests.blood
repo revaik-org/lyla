@@ -895,7 +895,12 @@ test "the notes and journal pages open what is clicked" {
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
         w.input_with(mut s, .Activate { id: page.child("Notes").child("list").index(0) }, paint, update)
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
-        assert s.sheet is .Some(x) && x.title == "Film" && w.rect_of(pen_ids()[3]) is .Some(_)
+        // A note with words opens as it reads, and Write brings the text box back.
+        assert s.sheet is .Some(x) && x.title == "Film" && x.preview && w.rect_of(pen_ids()[3]) is .None
+        press(mut s, .Preview(false))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, paint)
+        assert s.sheet is .Some(y) && !y.preview && w.rect_of(pen_ids()[3]) is .Some(_) && s.focus
         press(mut s, .Close)
         press(mut s, .Show(JOURNAL))
         w.invalidate()

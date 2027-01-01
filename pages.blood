@@ -51,7 +51,9 @@ priv fn notes_page(s: State, mut v: ui.View<Msg>) {
     v.col(TABS[NOTES], ui.Box { w: .Fixed(wide), h: .Fill, gap: 14.0 }) { mut v =>
         v.spacer("above", .Fill, .Fixed(34.0))
         v.row("top", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.row("count", ui.Box { w: .Hug, style: count_box }) { mut v => v.text("text", if s.notes.len() == 1 { "1 note" } else { "${s.notes.len()} notes" }, count) }
+            let found = found_notes(s).len()
+            let total = if s.notes.len() == 1 { "1 note" } else { "${s.notes.len()} notes" }
+            v.row("count", ui.Box { w: .Hug, style: count_box }) { mut v => v.text("text", if s.find.trim().is_empty() { total } else { "$found of $total" }, count) }
             button(mut v, "server", server_label(s), false, .Pair)
         }
         v.text("heading", "Notes", big)
@@ -62,7 +64,13 @@ priv fn notes_page(s: State, mut v: ui.View<Msg>) {
             primary(mut v, "new", "New note", .NewNote)
         }
         let all = found_notes(s)
-        if all.is_empty() { v.text("none", if s.notes.is_empty() { "No notes yet. Start one with New note." } else { "No note matches." }, muted) }
+        if all.is_empty() && s.notes.is_empty() { v.text("none", "No notes yet. Start one with New note.", muted) }
+        else if all.is_empty() {
+            v.row("none", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.text_box("text", "No note has \"${s.find.trim()}\" in it.", .Fill, .Hug, muted)
+                button(mut v, "clear", "Clear search", false, .Find(""))
+            }
+        }
         v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v => for i in 0..all.len() { note_card(s, mut v, i, all[i], wide) } }
         v.spacer("over_dock", .Fill, .Fixed(2.0))
     }
@@ -143,7 +151,14 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
             }
         }
         v.row("tools", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.row("marks", ui.Box { w: .Hug, gap: 2.0 }) { mut v => for i in 0..MARKS.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v => tiny(mut v, "mark", MARKS[i].1, MARKS[i].0, .Mark(i)) } } }
+            v.row("left", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.row("mode", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    choice(mut v, 0, "Write", !x.preview, .Preview(false))
+                    choice(mut v, 1, "Preview", x.preview, .Preview(true))
+                }
+                // The marks type Markdown into the text box, so they only make sense while writing on a Mac.
+                if !x.preview && s.system == "mac" { v.row("marks", ui.Box { w: .Hug, gap: 2.0 }) { mut v => for i in 0..MARKS.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v => tiny(mut v, "mark", MARKS[i].1, MARKS[i].0, .Mark(i)) } } } }
+            }
             v.row("does", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 if !x.text.trim().is_empty() { copy_button(mut v, x.text, s.copied, "Copy the text") }
                 if x.tab == NOTES && !x.name.is_empty() {
@@ -152,18 +167,38 @@ priv fn sheet_page(s: State, mut v: ui.View<Msg>, x: Sheet) {
             }
         }
         v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-        if s.system == "mac" { v.col("pen", ui.Box { h: .Fill }) { mut v => v.describe_image(pen_hint(s)) } }
+        if x.preview { preview(s, mut v, x, wide) }
+        else if s.system == "mac" { v.col("pen", ui.Box { h: .Fill }) { mut v => v.describe_image(pen_hint(s)) } }
         else { outside(s, mut v, x, wide) }
         v.spacer("over_dock", .Fill, .Fixed(4.0))
     }
 }
 
-/// The words of a note or day on Windows and Linux, as the file has them now, and a button that opens the file.
+/// The words as they will read. Outside the Mac they come from the file, which an outside editor changes.
+priv fn preview(s: State, mut v: ui.View<Msg>, x: Sheet, wide: f32) {
+    let text = if s.system == "mac" { x.text.clone() } else { file_text(s, x) }
+    if text.trim().is_empty() {
+        let muted = v.style(words(15.0, MUTED))
+        v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            v.text("what", "Nothing written yet.", muted)
+            button(mut v, "write", "Write", true, .Preview(false))
+        }
+        return
+    }
+    v.scroll("words", ui.Box { h: .Fill }) { mut v => markdown(mut v, text, wide, s.copied) }
+}
+
+/// A note's or a day's text as its file has it now.
+priv fn file_text(s: State, x: Sheet) -> str {
+    if x.tab == NOTES { match s.notes.find({ n => n.title == x.name }) { .Some(n) => n.text.clone(), .None => x.text.clone() } }
+    else { match s.journal.find({ p => p.title == x.name }) { .Some(p) => p.text.clone(), .None => x.text.clone() } }
+}
+
+/// Writing on Windows and Linux: a button that opens the file, and its Markdown as written.
 // shortcut: Blood 0.0.25's multi-line editor needs the runner to pass it edits, use it here once ui.app does.
 priv fn outside(s: State, mut v: ui.View<Msg>, x: Sheet, wide: f32) {
     let muted = v.style(words(13.0, MUTED))
-    let text = if x.tab == NOTES { match s.notes.find({ n => n.title == x.name }) { .Some(n) => n.text.clone(), .None => x.text.clone() } }
-        else { match s.journal.find({ p => p.title == x.name }) { .Some(p) => p.text.clone(), .None => x.text.clone() } }
+    let mono = ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(ink(TEXT)) }
     v.row("edit", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         if x.name.is_empty() { v.text("first", "Give the note a title first.", muted) }
         else {
@@ -171,7 +206,9 @@ priv fn outside(s: State, mut v: ui.View<Msg>, x: Sheet, wide: f32) {
             v.text("how", "Save it there, and it shows here.", muted)
         }
     }
-    v.scroll("words", ui.Box { h: .Fill }) { mut v => markdown(mut v, text, wide, s.copied) }
+    let lines: Vec<str> = []
+    for l in file_text(s, x).split("\n") { if l.is_empty() { lines.push(" ") } else { for cut in wrap(mut v, l, mono.font, wide) { lines.push(cut.clone()) } } }
+    v.scroll("words", ui.Box { h: .Fill }) { mut v => stacked(mut v, "source", lines, mono, wide, 3.0) }
 }
 
 // ---- Journal

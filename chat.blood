@@ -95,7 +95,17 @@ priv fn chats(s: State, mut v: ui.View<Msg>) {
         v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
         v.scroll("list", ui.Box { h: .Fill }) { mut v =>
             let all = grouped(s)
-            if all.is_empty() && !s.seek.trim().is_empty() { v.col("none", ui.Box { pad: ui.Insets.xy(2.0, 16.0) }) { mut v => v.text("text", "No chat has that in it.", muted) } }
+            if all.is_empty() {
+                v.col("none", ui.Box { gap: 10.0, pad: ui.Insets.xy(2.0, 16.0) }) { mut v =>
+                    if s.seek.trim().is_empty() {
+                        v.text_box("text", "No chats yet. What you ask Lyla opens here.", .Fill, .Hug, muted)
+                        button(mut v, "new", "New chat", false, .NewChat)
+                    } else {
+                        v.text_box("text", "No chat has \"${s.seek.trim()}\" in it.", .Fill, .Hug, muted)
+                        button(mut v, "clear", "Clear search", false, .Seek(""))
+                    }
+                }
+            }
             for (heading, those) in all {
                 v.col(heading, ui.Box { pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                     v.col("head", ui.Box { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v => v.text("text", heading, head); v.describe_heading() }
@@ -185,6 +195,7 @@ priv fn thread(s: State, mut v: ui.View<Msg>, lines: Vec<Line>, w: f32) {
     let muted = v.style(words(12.0, MUTED))
     let mine_now = s.here == s.asking
     let from = if lines.len() > SHOWN { lines.len() - SHOWN } else { 0 }
+    if from > 0 { v.text_box("older", "$from older messages are not shown. They are still in this chat's file.", .Fill, .Hug, muted) }
     for i in from..lines.len() {
         let l = lines[i]
         let newest = mine_now && i + 1 == lines.len()
